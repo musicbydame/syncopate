@@ -1,0 +1,42 @@
+import Foundation
+
+/// UserDefaults keys + defaults shared by `@AppStorage` in the main window and Settings (⌘,).
+enum Prefs {
+    // Folders & Ingest
+    static let watchFolder = "watchFolder"
+    static let mastersFolder = "mastersFolder"
+    static let autoProcess = "autoProcess"
+    static let archiveAfterExport = "archiveAfterExport"
+    static let proxyCache = "proxyCache"
+
+    // Audio & Sync
+    static let syncConfidence = "syncConfidence"
+    static let studioBlend = "studioBlend"
+    static let clubBlend = "clubBlend"
+    static let targetLUFS = "targetLUFS"
+    static let truePeak = "truePeak"
+
+    // Captions
+    static let whisperModel = "whisperModel"
+    static let captionPreset = "captionPreset"
+    static let dictionary = "dictionary"
+
+    // Hooks & AI
+    static let hookEngine = "hookEngine"
+    static let snapshotPath = "snapshotPath"
+    static let voiceRules = "voiceRules"
+
+    // Appearance
+    static let colorScheme = "colorScheme"
+    static let safeZones = "safeZones"
+    static let hapticSnap = "hapticSnap"
+
+    static let home = FileManager.default.homeDirectoryForCurrentUser.path
+    static let defaultWatchFolder = home + "/Movies/Syncopate Drop"
+    static let defaultMastersFolder = home + "/Music/Bounces"
+    static let defaultProxyCache = home + "/Library/Caches/Syncopate"
+    static let defaultSnapshotPath = home + "/Library/Application Support/DameHub/snapshot.json"
+    /// NCC of phone-mic scratch vs master; unrelated audio scores < 0.05. Calibrate on real club/studio clips.
+    static let defaultSyncConfidence = 0.2
+    static let defaultDictionary = "Ableton, CDJ, Serum, 808, Dame"
+}

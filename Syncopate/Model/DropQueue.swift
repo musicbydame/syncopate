@@ -1,0 +1,157 @@
+import AVFoundation
+import AppKit
+import CoreServices
+import SwiftUI
+
+/// Watches the Drop Folder with FSEvents and indexes every video that lands in it.
+/// Read-only on sources: thumbnails go to the cache folder, never next to the clip.
+@MainActor @Observable
+final class DropQueue {
+    static let videoExtensions: Set<String> = ["mov", "mp4", "m4v"]
+
+    var clips: [Clip] = []
+    var selection: Clip.ID?
+    private(set) var folder: URL?
+    private var stream: FSEventStreamRef?
+    private var indexing: Set<URL> = []
+
+    var selected: Clip? { clips.first { $0.id == selection } }
+
+    func watch(_ path: String) {
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+        guard url != folder else { return }
+        stop()
+        folder = url
+        clips = []
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+
+        var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
+                                       retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+            guard let info else { return }
+            let queue = Unmanaged<DropQueue>.fromOpaque(info).takeUnretainedValue()
+            MainActor.assumeIsolated { queue.scan() }  // stream is scheduled on the main queue
+        }
+        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
+        guard let s = FSEventStreamCreate(nil, callback, &ctx, [url.path] as CFArray,
+                                          FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5, flags) else { return }
+        FSEventStreamSetDispatchQueue(s, .main)
+        FSEventStreamStart(s)
+        stream = s
+        scan()
+    }
+
+    func stop() {
+        guard let s = stream else { return }
+        FSEventStreamStop(s)
+        FSEventStreamInvalidate(s)
+        FSEventStreamRelease(s)
+        stream = nil
+    }
+
+    func revealDropFolder() {
+        if let folder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+    }
+
+    /// Reconciles `clips` with the folder contents (top level only).
+    func scan() {
+        guard let folder else { return }
+        let found = ((try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles])) ?? [])
+            .filter { Self.videoExtensions.contains($0.pathExtension.lowercased()) }
+            .map(\.standardizedFileURL)
+        let present = Set(found)
+        withAnimation(Theme.Motion.enter) {
+            clips.removeAll { !present.contains($0.url) }
+            for url in found where !clips.contains(where: { $0.url == url }) {
+                clips.insert(Clip(url: url), at: 0)
+            }
+        }
+        if selection.map({ !present.contains($0) }) ?? true { selection = clips.first?.id }
+        for clip in clips where clip.thumb == nil && !indexing.contains(clip.url) {
+            indexing.insert(clip.url)
+            Task { await index(clip.url) }
+        }
+    }
+
+    private func index(_ url: URL) async {
+        defer { indexing.remove(url) }
+        let result = try? await Self.probe(url)
+        guard let i = clips.firstIndex(where: { $0.url == url }) else { return }
+        // Unreadable usually means the file is still copying; the next FSEvent retries it.
+        guard let result else { return }
+        withAnimation(Theme.Motion.enter) {
+            clips[i].duration = result.duration
+            clips[i].size = result.size
+            clips[i].fps = result.fps
+            clips[i].thumb = result.thumb
+        }
+        if let cached = ClipPipeline.load(url) {
+            withAnimation(Theme.Motion.enter) {
+                clips[i].analysis = cached.analysis
+                clips[i].edit = cached.edit
+                clips[i].status = .ready
+            }
+        } else {
+            await analyze(url, master: nil)
+        }
+    }
+
+    /// Runs sync + analysis off the main actor; `master` forces a manual link (keeps the user's trims).
+    private func analyze(_ url: URL, master: URL?) async {
+        guard let duration = clips.first(where: { $0.url == url })?.duration else { return }
+        setStatus(url, .processing)
+        let analysis = await ClipPipeline.run(url, duration: duration, master: master) { [weak self] synced in
+            guard let self, let i = self.clips.firstIndex(where: { $0.url == url }) else { return }
+            withAnimation(Theme.Motion.enter) {
+                self.clips[i].analysis = synced
+                if synced.masterPath != nil { self.clips[i].status = .synced }
+            }
+        }
+        guard let i = clips.firstIndex(where: { $0.url == url }) else { return }
+        withAnimation(Theme.Motion.enter) {
+            clips[i].analysis = analysis
+            if master != nil { clips[i].edit.nudge = 0 }
+            clips[i].status = .ready
+        }
+        ClipPipeline.save(.init(analysis: analysis, edit: clips[i].edit), for: url)
+    }
+
+    private func setStatus(_ url: URL, _ s: Clip.Status) {
+        if let i = clips.firstIndex(where: { $0.url == url }) { withAnimation(Theme.Motion.short) { clips[i].status = s } }
+    }
+
+    /// Manual link / swap of the master (drag-drop or file picker). The master file is only read.
+    func link(master: URL, to id: Clip.ID) {
+        Task { await analyze(id, master: master) }
+    }
+
+    /// Edits are cheap state; `persist: false` while a drag is in flight, then once on release.
+    func updateEdit(_ id: Clip.ID, persist: Bool = true, _ change: (inout ClipEdit) -> Void) {
+        guard let i = clips.firstIndex(where: { $0.id == id }) else { return }
+        change(&clips[i].edit)
+        if persist, let a = clips[i].analysis { ClipPipeline.save(.init(analysis: a, edit: clips[i].edit), for: id) }
+    }
+
+    nonisolated static func probe(_ url: URL) async throws -> (duration: Double, size: CGSize, fps: Double, thumb: URL) {
+        let asset = AVURLAsset(url: url)
+        let (duration, tracks) = try await asset.load(.duration, .tracks)
+        guard let video = tracks.first(where: { $0.mediaType == .video }) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let (natural, transform, fps) = try await video.load(.naturalSize, .preferredTransform, .nominalFrameRate)
+        let size = natural.applying(transform)
+
+        let thumb = try ClipPipeline.cacheURL(for: url, "thumb.jpg")
+        if !FileManager.default.fileExists(atPath: thumb.path) {
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: 480, height: 480)
+            let at = CMTime(seconds: min(1, duration.seconds / 2), preferredTimescale: 600)
+            let (cg, _) = try await gen.image(at: at)
+            let rep = NSBitmapImageRep(cgImage: cg)
+            try rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8])?.write(to: thumb)
+        }
+        return (duration.seconds, CGSize(width: abs(size.width), height: abs(size.height)), Double(fps), thumb)
+    }
+}

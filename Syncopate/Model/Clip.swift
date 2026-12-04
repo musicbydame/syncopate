@@ -1,0 +1,72 @@
+import Foundation
+
+struct Clip: Identifiable, Hashable {
+    enum Status: String {
+        case processing = "Processing", synced = "Synced", ready = "Ready", exported = "Exported"
+    }
+
+    let url: URL
+    var id: URL { url }
+    var name: String { url.deletingPathExtension().lastPathComponent }
+    var duration: Double?
+    var size: CGSize?
+    var fps: Double?
+    var thumb: URL?
+    var status: Status = .processing
+    var analysis: ClipAnalysis?
+    var edit = ClipEdit()
+
+    var trimOut: Double { min(edit.trimOut ?? .infinity, duration ?? 0) }
+    var isLinked: Bool { analysis?.masterPath != nil }
+
+    /// `9:16 | 4K | 30 fps` style meta line.
+    var meta: String {
+        guard let size else { return "—" }
+        let aspect = size.height > size.width ? "9:16" : size.width > size.height ? "16:9" : "1:1"
+        let long = max(size.width, size.height)
+        let res = long >= 3840 ? "4K" : long >= 2560 ? "2.7K" : long >= 1920 ? "HD" : "\(Int(min(size.width, size.height)))p"
+        return [aspect, res, fps.map { "\(Int($0.rounded())) fps" }].compactMap { $0 }.joined(separator: "  |  ")
+    }
+}
+
+/// Results of the ingest pipeline; cached as JSON per clip so reopening is instant.
+struct ClipAnalysis: Codable, Sendable, Hashable {
+    var masterPath: String?
+    var offset = 0.0, coarseOffset = 0.0, confidence = 0.0
+    var grid: BeatGrid?
+    var peaks: [Float] = []
+    var lufs: Double?
+    var truePeak: Double?
+    var cameraFiltered: String?
+    var filmstrip: [String] = []
+    var transientCamera: [Float] = []
+    var transientMaster: [Float] = []
+}
+
+/// User decisions on top of the analysis. Never touches source files.
+struct ClipEdit: Codable, Sendable, Hashable {
+    var nudge = 0.0
+    var trimIn = 0.0
+    var trimOut: Double?
+    var blend = UserDefaults.standard.object(forKey: Prefs.studioBlend) as? Double ?? 0
+    var loudness = UserDefaults.standard.string(forKey: Prefs.targetLUFS) ?? "-14"
+    var truePeak = UserDefaults.standard.object(forKey: Prefs.truePeak) as? Double ?? -1.0
+}
+
+enum Timecode {
+    /// `0:08` — grid duration badges.
+    static func short(_ seconds: Double?) -> String {
+        guard let s = seconds, s.isFinite else { return "—" }
+        let t = Int(s.rounded())
+        return String(format: "%d:%02d", t / 60, t % 60)
+    }
+
+    /// `00:00:24:12` — SMPTE-style hh:mm:ss:ff for the transport and inspector.
+    static func smpte(_ seconds: Double?, fps: Double? = nil) -> String {
+        guard let s = seconds, s.isFinite, s >= 0 else { return "--:--:--:--" }
+        let rate = max(1, Int((fps ?? 30).rounded()))
+        let frames = Int((s * Double(rate)).rounded(.down))
+        let secs = frames / rate
+        return String(format: "%02d:%02d:%02d:%02d", secs / 3600, (secs / 60) % 60, secs % 60, frames % rate)
+    }
+}

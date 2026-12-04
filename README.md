@@ -1,0 +1,114 @@
+<p align="center">
+  <img src="design/final/syncopate-lockup.png" alt="Syncopate" width="420">
+</p>
+
+<p align="center">
+  <b>A native macOS reel editor built for music producers and DJs.</b><br>
+  Drop a phone clip in a folder, line it up with the real master, and get a 9:16 reel out with captions and a hook.
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/editor-dark.png" alt="Syncopate editor in dark mode: Drop Queue, 9:16 preview, clip inspector and 3-track timeline">
+</p>
+
+---
+
+## Why this exists
+
+Producers film constantly: a synth patch at 2 a.m., a crowd going off at the drop, a rooftop b2b at sunset. Those clips almost always have bad audio. The phone mic clips, the room booms, and the actual track is sitting in a bounce folder as a clean WAV.
+
+General-purpose editors make you do the boring part by hand every time: import, scrub for the drop, slide the master until it lines up, normalize, crop to 9:16, type captions, think of a hook. Syncopate is built around that one loop and nothing else:
+
+1. **Drop.** Save or AirDrop a clip into the watched folder. It shows up in the queue on its own.
+2. **Sync.** Syncopate finds where the clip sits in your master and swaps in the clean audio, blending in a bit of room or camera mic so it still feels live.
+3. **Polish.** Word-level captions are transcribed on your Mac, FX are opt-in, and hook suggestions are written in your own voice.
+4. **Export.** A loudness-matched 9:16 reel that's ready for Reels or TikTok.
+
+It does that one job and skips the general-editor features, so there's no tool palette to dig through.
+
+## What's working today
+
+Syncopate is being built in five phases. **Phase 1, the shell, is done.** Each screenshot here is the real app running against real clips.
+
+### Drop Queue that watches a folder
+
+<img src="docs/screenshots/editor-light.png" alt="Syncopate editor in light mode">
+
+- **FSEvents folder watching.** Anything with a `.mov`, `.mp4` or `.m4v` extension that lands in `~/Movies/Syncopate Drop` is picked up within half a second. Files that are still copying get retried on the next event.
+- **Read-only sources.** Thumbnails and caches go to `~/Library/Caches/Syncopate`, keyed by path and modification time. Nothing is ever written next to your footage.
+- **Metadata at a glance.** Each tile shows duration and a status pill (`Processing → Synced → Ready → Exported`). The inspector reads out SMPTE timecode, aspect ratio, resolution class and frame rate, for example `9:16 | 4K | 24 fps`.
+
+### Editor layout
+
+- **Top bar.** Breadcrumb of folder and clip, a collapsible queue (`⌘0`), and the Export button.
+- **Stage.** A 9:16 preview with a transport bar and frame-accurate seeking. One `AVPlayer` drives the preview, timecode and playhead.
+- **Inspector.** Exactly four tabs: **Audio, Hook, Captions, FX**.
+- **Timeline.** Full width, with three lanes: **V1 Video** with a filmstrip, **A1 Master** and **FX Overlay**. The ruler's tick spacing adapts to clip length.
+
+### Settings that already define the whole pipeline
+
+<p align="center">
+  <img src="docs/screenshots/settings-dark.png" alt="Syncopate Settings, Folders & Ingest tab" width="640">
+</p>
+
+| Tab | What it controls |
+|---|---|
+| **Folders & Ingest** | Watched drop folder, masters/bounces folder, cache location, auto-process, archive after export |
+| **Audio & Sync** | Sync confidence threshold, studio camera-mic blend, live DJ room blend (250 Hz high-pass), loudness target (−14 / −12 LUFS or raw), true-peak ceiling |
+| **Captions** | Whisper model (base / small / medium), default caption preset, producer dictionary (`Ableton, CDJ, Serum, 808…`) so the gear names come out right |
+| **Hooks & AI** | Hook engine (Claude CLI, API or offline), optional artist snapshot for context, voice rules like "lowercase, no emojis, under 8 words" |
+| **Appearance** | Light, dark or system, safe-zone overlay, snap haptics |
+
+## Design
+
+Syncopate uses a "sunset editorial" look: deep obsidian and lavender surfaces, violet-to-coral-to-amber accents, and hairline-bordered floating panels. It's adaptive in both light and dark mode.
+
+- **Glass kit.** A small SwiftUI component set (`Syncopate/Theme/GlassKit.swift`) with tab bars, segment bars, chips, fields, switches and orb buttons, all built on shared tokens in `Theme.swift`.
+- **Dither waves.** An animated ordered-dither overlay (`DitherWaves.swift`) marks the selected clip and sweeps across clips that are still processing. It settles to a plain pill once work is done.
+- **Motion tokens.** Every animation uses one of five curves (`micro`, `short`, `enter`, `move`, `draw`), so the app moves consistently.
+- **One gradient rule.** The full sunset gradient is reserved for **Export**. Everything else uses solid accents so the primary action is the one thing that stands out.
+- **Logo.** The "pickup" mark is two offset bars, a beat that lands early. That's syncopation. The source files are in [`design/final`](design/final).
+
+<p align="center">
+  <img src="design/final/editor-mockup.png" alt="Original editor mockup" width="720"><br>
+  <sub>The mockup the layout was built from.</sub>
+</p>
+
+## Roadmap
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | App shell, theme, Drop Queue, preview, timeline, Settings | ✅ Done |
+| 2 | Audio sync to master (cross-correlation), master waveform + beat grid, Metal 9:16 canvas with safe zones | Next |
+| 3 | Metal FX pills on the FX lane, loudness-normalized export (LUFS / true-peak) | Planned |
+| 4 | On-device word-level captions via whisper, four caption presets | Planned |
+| 5 | Hook suggestions via `claude -p`, using keyframes, BPM, drop timing and your voice rules | Planned |
+
+## Build it
+
+Requirements: macOS 15+, Apple silicon, Xcode 16+, and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+
+```sh
+brew install xcodegen
+git clone <this repo> && cd <repo>
+xcodegen generate
+open Syncopate.xcodeproj   # or: xcodebuild -scheme Syncopate build
+```
+
+The Xcode project is generated from `project.yml` and isn't checked in.
+
+**Fonts:** the screenshots use Apfel Grotezk, which isn't included in this repo. Without it the app falls back to the system font and everything still works. To match the screenshots, put `ApfelGrotezk-Regular.ttf` and `ApfelGrotezk-Mittel.ttf` in `Syncopate/Resources/Fonts/` before running `xcodegen generate`.
+
+The app isn't sandboxed on purpose: it watches and reads folders you choose anywhere on disk.
+
+## Project layout
+
+```
+Syncopate/
+  App/       app entry, UserDefaults keys
+  Model/     Clip + Timecode, DropQueue (FSEvents + indexing), Playback (shared AVPlayer)
+  Views/     RootView, QueueRail, StageView, InspectorView, TimelineView, SettingsView
+  Theme/     tokens, glass components, dither-wave overlay
+design/      logo explorations, final brand assets, editor mockup
+docs/        screenshots
+```

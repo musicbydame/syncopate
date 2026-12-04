@@ -1,0 +1,44 @@
+name: Syncopate
+options:
+  bundleIdPrefix: com.musicbydame
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    ENABLE_HARDENED_RUNTIME: NO
+    ARCHS: arm64
+targets:
+  Syncopate:
+    type: application
+    platform: macOS
+    sources:
+      - path: Syncopate
+        excludes:
+          - Resources/Fonts
+      - path: Syncopate/Resources/Fonts
+        type: folder
+        buildPhase: resources
+        # Apfel Grotezk .ttf files are not in the repo; add them here to bundle them, else SwiftUI falls back to SF.
+    info:
+      path: Syncopate/Info.plist
+      properties:
+        CFBundleDisplayName: Syncopate
+        CFBundleName: Syncopate
+        LSApplicationCategoryType: public.app-category.video
+        ATSApplicationFontsPath: Fonts
+        CFBundleIconFile: Syncopate
+        NSHumanReadableCopyright: © 2026 DAME
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.musicbydame.syncopate
+        PRODUCT_NAME: Syncopate
+        # unsandboxed: watches and reads user-chosen folders anywhere on disk
+        ENABLE_APP_SANDBOX: NO
+        GENERATE_INFOPLIST_FILE: NO

@@ -1,0 +1,243 @@
+import AVFoundation
+import Accelerate
+
+enum SyncError: Error { case noAudio, noOverlap }
+
+struct SyncResult: Sendable, Equatable {
+    /// Master time (s) that lines up with video t = 0. Negative = video starts before the master.
+    var offset: Double
+    /// Normalized cross-correlation at the match, 0…1.
+    var confidence: Double
+    var coarseOffset: Double
+    /// ±50 ms at 48 kHz around the strongest camera transient, aligned at `offset`.
+    var transientCamera: [Float] = []
+    var transientMaster: [Float] = []
+}
+
+/// Camera-scratch ↔ master alignment. Pure functions over files/arrays: no app state, so the test bundle compiles it directly.
+enum AudioSyncEngine {
+    static let coarseRate = 8000.0
+    static let fineRate = 48000.0
+    static let audioExtensions: Set<String> = ["wav", "aif", "aiff", "m4a", "mp3", "caf", "flac"]
+
+    // MARK: PCM
+
+    /// Mono Float32 at `sampleRate` from the first audio track; AVAssetReader does the resample (e.g. 44.1 → 48 kHz).
+    /// Always reads from 0 so sample indices are exact time positions, even for compressed sources.
+    static func readMono(_ url: URL, sampleRate: Double, upTo end: Double? = nil) async throws -> [Float] {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw SyncError.noAudio }
+        let reader = try AVAssetReader(asset: asset)
+        if let end { reader.timeRange = CMTimeRange(start: .zero, end: CMTime(seconds: end, preferredTimescale: 48000)) }
+        let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
+        ])
+        out.alwaysCopiesSampleData = false
+        reader.add(out)
+        guard reader.startReading() else { throw reader.error ?? SyncError.noAudio }
+        var samples: [Float] = []
+        while let buf = out.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(buf) else { continue }
+            let len = CMBlockBufferGetDataLength(block)
+            let start = samples.count
+            samples.append(contentsOf: repeatElement(0, count: len / 4))
+            samples.withUnsafeMutableBytes { raw in
+                _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: len, destination: raw.baseAddress! + start * 4)
+            }
+        }
+        if reader.status == .failed { throw reader.error ?? SyncError.noAudio }
+        return samples
+    }
+
+    static func writeMonoCAF(_ x: [Float], to url: URL, sampleRate: Double = fineRate) throws {
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+        let file = try AVAudioFile(forWriting: url, settings: fmt.settings)
+        let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(max(1, x.count)))!
+        buf.frameLength = AVAudioFrameCount(x.count)
+        x.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: x.count) }
+        try file.write(from: buf)
+    }
+
+    // MARK: Correlation
+
+    /// GCC-PHAT lag in samples: master[lag + n] ≈ scratch[n]. Whitening keeps the peak sharp through room coloration.
+    /// Only lags where at least half of the shorter signal overlaps are considered.
+    static func coarseLag(master m: [Float], scratch s: [Float]) -> Int {
+        var n = 8
+        while n < m.count + s.count { n <<= 1 }
+        let zero = [Float](repeating: 0, count: n)
+        let fwd = try! vDSP.DiscreteFourierTransform(previous: nil, count: n, direction: .forward, transformType: .complexComplex, ofType: Float.self)
+        let inv = try! vDSP.DiscreteFourierTransform(previous: fwd, count: n, direction: .inverse, transformType: .complexComplex, ofType: Float.self)
+        let (mr, mi) = fwd.transform(inputReal: m + zero[m.count...], inputImaginary: zero)
+        let (sr, si) = fwd.transform(inputReal: s + zero[s.count...], inputImaginary: zero)
+        // M · conj(S)
+        var xr = vDSP.add(vDSP.multiply(mr, sr), vDSP.multiply(mi, si))
+        var xi = vDSP.subtract(vDSP.multiply(mi, sr), vDSP.multiply(mr, si))
+        let mag = vDSP.add(1e-9, vDSP.hypot(xr, xi))
+        xr = vDSP.divide(xr, mag)
+        xi = vDSP.divide(xi, mag)
+        let r = inv.transform(inputReal: xr, inputImaginary: xi).real
+
+        let minOverlap = max(1, min(s.count, m.count) / 2)
+        var best = -Float.infinity, bestLag = 0
+        for lag in -(s.count - minOverlap)...max(-(s.count - minOverlap), m.count - minOverlap) {
+            let v = r[lag >= 0 ? lag : n + lag]
+            if v > best { best = v; bestLag = lag }
+        }
+        return bestLag
+    }
+
+    /// Normalized cross-correlation of the overlapping region at `lag`.
+    static func ncc(master m: [Float], scratch s: [Float], lag: Int) -> Double {
+        let s0 = max(0, -lag), s1 = min(s.count, m.count - lag)
+        guard s1 - s0 > 16 else { return 0 }
+        let a = s[s0..<s1], b = m[(s0 + lag)..<(s1 + lag)]
+        let denom = sqrt(Double(vDSP.sumOfSquares(a)) * Double(vDSP.sumOfSquares(b)))
+        return denom > 0 ? max(0, Double(vDSP.dot(a, b)) / denom) : 0
+    }
+
+    /// Refines a coarse offset at 48 kHz (±20 ms search) with parabolic sub-sample interpolation.
+    static func refine(scratch: URL, master: URL, coarse: Double, span: Double = 8) async throws -> SyncResult {
+        let rate = fineRate, w = 960
+        let sStart = max(0, -coarse)
+        let s48all = try await readMono(scratch, sampleRate: rate, upTo: sStart + span)
+        let m48 = try await readMono(master, sampleRate: rate, upTo: sStart + coarse + span + 0.05)
+        let s0 = min(Int((sStart * rate).rounded()), s48all.count)
+        let s48 = s48all[s0...]
+        let b0 = Int(((Double(s0) / rate + coarse) * rate).rounded())  // master index under s48's first sample
+        let len = min(s48.count, m48.count - (b0 + w))
+        guard len > Int(rate * 0.25) else { throw SyncError.noOverlap }
+        let sv = s48.prefix(len)
+
+        var scores = [Float](repeating: -.infinity, count: 2 * w + 1)
+        for k in -w...w where b0 + k >= 0 {
+            scores[k + w] = vDSP.dot(sv, m48[(b0 + k)..<(b0 + k + len)])
+        }
+        let bi = scores.indices.max { scores[$0] < scores[$1] }!
+        var delta = 0.0
+        if bi > 0, bi < scores.count - 1, scores[bi - 1].isFinite, scores[bi + 1].isFinite {
+            let (y0, y1, y2) = (Double(scores[bi - 1]), Double(scores[bi]), Double(scores[bi + 1]))
+            let d = y0 - 2 * y1 + y2
+            if d < 0 { delta = 0.5 * (y0 - y2) / d }
+        }
+        let j = Double(b0 + bi - w) + delta
+        let offset = j / rate - Double(s0) / rate
+
+        // Strongest camera transient, for the inspector's zoomed alignment view.
+        var result = SyncResult(offset: offset, confidence: 0, coarseOffset: coarse)
+        let h = 2400
+        let i = Int(vDSP.indexOfMaximumMagnitude(sv).0)
+        let mj = b0 + bi - w + i
+        if i - h >= 0, i + h <= sv.count, mj - h >= 0, mj + h <= m48.count {
+            let cam = Array(s48[(s0 + i - h)..<(s0 + i + h)]), mas = Array(m48[(mj - h)..<(mj + h)])
+            result.transientCamera = vDSP.divide(cam, max(vDSP.maximumMagnitude(cam), 1e-6))
+            result.transientMaster = vDSP.divide(mas, max(vDSP.maximumMagnitude(mas), 1e-6))
+        }
+        return result
+    }
+
+    /// Full sync of one scratch file against one master.
+    static func sync(scratch: URL, master: URL, scratch8k: [Float]? = nil, master8k: [Float]? = nil) async throws -> SyncResult {
+        let s = try await scratch8k ?? readMono(scratch, sampleRate: coarseRate)
+        let m = try await master8k ?? readMono(master, sampleRate: coarseRate)
+        guard !s.isEmpty, !m.isEmpty else { throw SyncError.noAudio }
+        let lag = coarseLag(master: m, scratch: s)
+        var r = try await refine(scratch: scratch, master: master, coarse: Double(lag) / coarseRate)
+        r.confidence = ncc(master: m, scratch: s, lag: lag)
+        return r
+    }
+
+    // MARK: Auto-match
+
+    /// Audio files in the masters folder, filename-similar first, then most recent.
+    static func candidates(in folder: URL, near name: String, limit: Int = 12) -> [URL] {
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys,
+                                                     options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
+        let tokens = Set(name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count > 1 })
+        let files = e.compactMap { $0 as? URL }.filter { audioExtensions.contains($0.pathExtension.lowercased()) }
+        func score(_ u: URL) -> Int {
+            tokens.intersection(u.deletingPathExtension().lastPathComponent.lowercased()
+                .split { !$0.isLetter && !$0.isNumber }.map(String.init)).count
+        }
+        func mtime(_ u: URL) -> Date { (try? u.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast }
+        return Array(files.sorted { (score($0), mtime($0)) > (score($1), mtime($1)) }.prefix(limit))
+    }
+
+    /// Best candidate above `threshold`, with its 8 kHz PCM for reuse.
+    static func autoMatch(scratch8k s: [Float], candidates: [URL], threshold: Double)
+        async -> (master: URL, lag: Int, confidence: Double, master8k: [Float])? {
+        var best: (URL, Int, Double, [Float])?
+        for url in candidates {
+            guard let m = try? await readMono(url, sampleRate: coarseRate), !m.isEmpty else { continue }
+            let lag = coarseLag(master: m, scratch: s)
+            let c = ncc(master: m, scratch: s, lag: lag)
+            if c >= threshold, c > (best?.2 ?? 0) { best = (url, lag, c, m) }
+        }
+        return best
+    }
+
+    // MARK: DSP
+
+    /// Two cascaded 2nd-order Butterworth high-passes (24 dB/oct), RBJ cookbook.
+    static func highPass(_ x: [Float], cutoff: Double = 250, rate: Double = fineRate) -> [Float] {
+        let w0 = 2 * Double.pi * cutoff / rate, c = cos(w0), alpha = sin(w0) / (2 * 0.7071067811865476)
+        let a0 = 1 + alpha
+        let section = [(1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - alpha) / a0]
+        var bq = vDSP.Biquad(coefficients: section + section, channelCount: 1, sectionCount: 2, ofType: Float.self)!
+        return bq.apply(input: x)
+    }
+
+    /// BS.1770-4 integrated loudness (48 kHz input) and 4× oversampled true peak.
+    /// shortcut: measures a mono downmix and adds +3.01 dB assuming correlated stereo; Phase 3 export measures per channel.
+    static func loudness(_ x: [Float], rate: Double = fineRate) -> (lufs: Double, truePeak: Double) {
+        var k = vDSP.Biquad(coefficients: [1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585,
+                                           1, -2, 1, -1.99004745483398, 0.99007225036621],
+                            channelCount: 1, sectionCount: 2, ofType: Float.self)!
+        let y = k.apply(input: x)
+        let block = Int(0.4 * rate), hop = block / 4
+        var power: [Double] = []
+        var i = 0
+        while i + block <= y.count { power.append(Double(vDSP.meanSquare(y[i..<(i + block)]))); i += hop }
+        func lk(_ p: Double) -> Double { -0.691 + 10 * log10(max(p, 1e-12)) + 3.0103 }
+        let absGated = power.filter { lk($0) > -70 }
+        let tp = truePeak(x)
+        guard !absGated.isEmpty else { return (-70, tp) }
+        let rel = lk(absGated.reduce(0, +) / Double(absGated.count)) - 10
+        let gated = absGated.filter { lk($0) > rel }
+        return (lk(gated.reduce(0, +) / Double(gated.count)), tp)
+    }
+
+    /// dBTP via 4× windowed-sinc interpolation.
+    static func truePeak(_ x: [Float]) -> Double {
+        guard !x.isEmpty else { return -120 }
+        let l = 4, taps = 49
+        let h: [Float] = (0..<taps).map { n in
+            let t = Double(n - taps / 2) / Double(l)
+            let sinc = t == 0 ? 1 : sin(.pi * t) / (.pi * t)
+            return Float(sinc * (0.5 - 0.5 * cos(2 * .pi * Double(n) / Double(taps - 1))))
+        }
+        var up = [Float](repeating: 0, count: x.count * l + taps)
+        for i in x.indices { up[i * l + taps / 2] = x[i] }
+        let p = max(vDSP.maximumMagnitude(vDSP.convolve(up, withKernel: h)), vDSP.maximumMagnitude(x))
+        return 20 * log10(max(Double(p), 1e-6))
+    }
+
+    /// `count` samples starting at `start` (may be negative / past the end; zero-padded).
+    static func segment(_ x: [Float], start: Int, count: Int) -> [Float] {
+        guard count > 0 else { return [] }
+        var out = [Float](repeating: 0, count: count)
+        let a = max(0, start), b = min(x.count, start + count)
+        if a < b { out.replaceSubrange((a - start)..<(b - start), with: x[a..<b]) }
+        return out
+    }
+
+    /// Max-abs envelope in `buckets` bins for the waveform lane.
+    static func peaks(_ x: [Float], buckets: Int) -> [Float] {
+        guard !x.isEmpty, buckets > 0 else { return [] }
+        let size = max(1, x.count / buckets)
+        return stride(from: 0, to: x.count, by: size).map { vDSP.maximumMagnitude(x[$0..<min(x.count, $0 + size)]) }
+    }
+}
