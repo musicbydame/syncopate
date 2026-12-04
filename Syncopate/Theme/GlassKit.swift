@@ -9,31 +9,31 @@ enum GlassAccent {
 
     var rim: Color {
         switch self {
-        case .violet: Color(hex: 0xB79CFF, opacity: 0.36)
-        case .coral: Color(hex: 0xF0457A, opacity: 0.38)
+        case .violet: Color(hex: 0x8B75FF, opacity: 0.36)
+        case .coral: Color(hex: 0x2247E5, opacity: 0.38)
         case .amber: Color(hex: 0xFFC84D, opacity: 0.34)
         case .steel: Color.white.opacity(0.18)
-        case .mint: Color(hex: 0x34D399, opacity: 0.38)
+        case .mint: Color(hex: 0x38D9C0, opacity: 0.38)
         }
     }
 
     /// Bright cursor-tracked specular rim highlight color.
     var rimSpotlight: Color {
         switch self {
-        case .violet: Color(hex: 0xC4B5FD, opacity: 0.85)
-        case .coral: Color(hex: 0xFF8EB0, opacity: 0.88)
+        case .violet: Color(hex: 0xA896FF, opacity: 0.85)
+        case .coral: Color(hex: 0x60A5FA, opacity: 0.88)
         case .amber: Color(hex: 0xFDE047, opacity: 0.85)
-        case .steel: Color(hex: 0xE2E8F0, opacity: 0.75)
+        case .steel: Color(hex: 0xB8DCFF, opacity: 0.75)
         case .mint: Color(hex: 0x6EE7B7, opacity: 0.85)
         }
     }
 
     var rimSpotlightRGBA: SpotlightRGBA {
         switch self {
-        case .violet: SpotlightRGBA(hex: 0xC4B5FD, alpha: 0.85)
-        case .coral: SpotlightRGBA(hex: 0xFF8EB0, alpha: 0.88)
+        case .violet: SpotlightRGBA(hex: 0xA896FF, alpha: 0.85)
+        case .coral: SpotlightRGBA(hex: 0x60A5FA, alpha: 0.88)
         case .amber: SpotlightRGBA(hex: 0xFDE047, alpha: 0.85)
-        case .steel: SpotlightRGBA(hex: 0xE2E8F0, alpha: 0.75)
+        case .steel: SpotlightRGBA(hex: 0xB8DCFF, alpha: 0.75)
         case .mint: SpotlightRGBA(hex: 0x6EE7B7, alpha: 0.85)
         }
     }
@@ -41,51 +41,51 @@ enum GlassAccent {
     /// Soft cursor-tracked surface spotlight color.
     var surfaceSpotlight: Color {
         switch self {
-        case .violet: Color(hex: 0xA78BFA, opacity: 0.16)
-        case .coral: Color(hex: 0xF0457A, opacity: 0.16)
+        case .violet: Color(hex: 0x7A5CFF, opacity: 0.16)
+        case .coral: Color(hex: 0x2247E5, opacity: 0.16)
         case .amber: Color(hex: 0xF59E0B, opacity: 0.15)
-        case .steel: Color(hex: 0x94A3B8, opacity: 0.13)
-        case .mint: Color(hex: 0x34D399, opacity: 0.15)
+        case .steel: Color(hex: 0x9EC4F2, opacity: 0.13)
+        case .mint: Color(hex: 0x38D9C0, opacity: 0.15)
         }
     }
 
     var surfaceSpotlightRGBA: SpotlightRGBA {
         switch self {
-        case .violet: SpotlightRGBA(hex: 0xA78BFA, alpha: 0.16)
-        case .coral: SpotlightRGBA(hex: 0xF0457A, alpha: 0.16)
+        case .violet: SpotlightRGBA(hex: 0x7A5CFF, alpha: 0.16)
+        case .coral: SpotlightRGBA(hex: 0x2247E5, alpha: 0.16)
         case .amber: SpotlightRGBA(hex: 0xF59E0B, alpha: 0.15)
-        case .steel: SpotlightRGBA(hex: 0x94A3B8, alpha: 0.13)
-        case .mint: SpotlightRGBA(hex: 0x34D399, alpha: 0.15)
+        case .steel: SpotlightRGBA(hex: 0x9EC4F2, alpha: 0.13)
+        case .mint: SpotlightRGBA(hex: 0x38D9C0, alpha: 0.15)
         }
     }
 
     var rimRGBA: SpotlightRGBA {
         switch self {
-        case .violet: SpotlightRGBA(hex: 0xB79CFF, alpha: 0.36)
-        case .coral: SpotlightRGBA(hex: 0xF0457A, alpha: 0.38)
+        case .violet: SpotlightRGBA(hex: 0x8B75FF, alpha: 0.36)
+        case .coral: SpotlightRGBA(hex: 0x2247E5, alpha: 0.38)
         case .amber: SpotlightRGBA(hex: 0xFFC84D, alpha: 0.34)
-        case .steel: SpotlightRGBA(hex: 0xFFFFFF, alpha: 0.18)
-        case .mint: SpotlightRGBA(hex: 0x34D399, alpha: 0.38)
+        case .steel: SpotlightRGBA(hex: 0xB8DCFF, alpha: 0.18)
+        case .mint: SpotlightRGBA(hex: 0x38D9C0, alpha: 0.38)
         }
     }
 
     var tintRGBA: SpotlightRGBA {
         switch self {
-        case .violet: SpotlightRGBA(hex: 0x7C3AED, alpha: 0.12)
-        case .coral: SpotlightRGBA(hex: 0xF0457A, alpha: 0.10)
+        case .violet: SpotlightRGBA(hex: 0x4622BC, alpha: 0.12)
+        case .coral: SpotlightRGBA(hex: 0x2247E5, alpha: 0.10)
         case .amber: SpotlightRGBA(hex: 0xEE9A0B, alpha: 0.09)
-        case .steel: SpotlightRGBA(hex: 0xFFFFFF, alpha: 0.03)
-        case .mint: SpotlightRGBA(hex: 0x10B981, alpha: 0.10)
+        case .steel: SpotlightRGBA(hex: 0xB8DCFF, alpha: 0.04)
+        case .mint: SpotlightRGBA(hex: 0x0D7A72, alpha: 0.10)
         }
     }
 
     var tint: Color {
         switch self {
-        case .violet: Color(hex: 0x7C3AED, opacity: 0.12)
-        case .coral: Color(hex: 0xF0457A, opacity: 0.10)
+        case .violet: Color(hex: 0x4622BC, opacity: 0.12)
+        case .coral: Color(hex: 0x2247E5, opacity: 0.10)
         case .amber: Color(hex: 0xEE9A0B, opacity: 0.09)
-        case .steel: Color.white.opacity(0.03)
-        case .mint: Color(hex: 0x10B981, opacity: 0.10)
+        case .steel: Color(hex: 0xB8DCFF, opacity: 0.04)
+        case .mint: Color(hex: 0x0D7A72, opacity: 0.10)
         }
     }
 
