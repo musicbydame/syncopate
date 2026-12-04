@@ -62,7 +62,11 @@ final class Playback {
         let resumeAt = sameClip ? time : clip.edit.trimIn
         let resume = sameClip && isPlaying
         if !sameClip { monitor = .master; looping = false }
-        guard let comp = try? await Self.buildComposition(clip) else { return }
+        let comp: (AVComposition, (master: CMPersistentTrackID?, hpf: CMPersistentTrackID?, camera: CMPersistentTrackID?))
+        do { comp = try await Self.buildComposition(clip) } catch {
+            NSLog("Syncopate: composition for %@ failed: %@", clip.url.lastPathComponent, String(describing: error))
+            return
+        }
         guard self.clip?.id == clip.id else { return }  // superseded by a newer selection
         (composition, tracks) = comp
         compositionKey = key
@@ -79,17 +83,20 @@ final class Playback {
 
         if let v = try await asset.loadTracks(withMediaType: .video).first,
            let t = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) {
-            try t.insertTimeRange(whole, of: v, at: .zero)
+            // The video track can be a few ms shorter than the asset (AAC tail); inserting past its end fails (-12780).
+            let range = try await v.load(.timeRange)
+            try t.insertTimeRange(range, of: v, at: range.start)
             t.preferredTransform = try await v.load(.preferredTransform)
         }
         func addAudio(_ url: URL, source: CMTimeRange, at: CMTime) async throws -> CMPersistentTrackID? {
-            guard let a = try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).first,
+            let src = AVURLAsset(url: url)  // must outlive the insert: a track doesn't retain its asset (-12780)
+            guard let a = try await src.loadTracks(withMediaType: .audio).first,
                   let t = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
             let available = try await a.load(.timeRange)
             let range = source.intersection(available)
             guard range.duration > .zero else { return nil }
             try t.insertTimeRange(range, of: a, at: at + (range.start - source.start))
-            return t.trackID
+            return withExtendedLifetime(src) { t.trackID }
         }
         let camera = try await addAudio(clip.url, source: whole, at: .zero)
         var hpf: CMPersistentTrackID?
@@ -116,6 +123,7 @@ final class Playback {
         player.removeAllItems()
         if looping {
             guard let template = makeItem(end: loopEnd) else { return }
+            template.forwardPlaybackEndTime = .invalid  // the looper's timeRange owns the loop bounds
             looper = AVPlayerLooper(player: player, templateItem: template,
                                     timeRange: CMTimeRange(start: CMTime(seconds: trimIn, preferredTimescale: 600),
                                                            end: CMTime(seconds: loopEnd, preferredTimescale: 600)))

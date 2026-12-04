@@ -30,7 +30,7 @@ struct RootView: View {
         .background(Theme.sidebarGlow.ignoresSafeArea())
         .task { queue.watch(watchFolder) }
         .onChange(of: watchFolder) { _, path in queue.watch(path) }
-        .onChange(of: queue.selection, initial: true) { _, _ in playback.load(queue.selected?.url) }
+        .onChange(of: queue.selected, initial: true) { _, clip in Task { await playback.update(clip) } }
     }
 }
 
@@ -62,6 +62,16 @@ private struct TopBar: View {
             .font(Theme.Fonts.medium(16))
             .lineLimit(1)
             Spacer()
+            if let bpm = queue.selected?.analysis?.grid?.bpm {
+                Text(String(format: "%.1f BPM", bpm))
+                    .font(Theme.Fonts.mono(13, weight: .medium))
+                    .foregroundStyle(Theme.slate)
+                    .padding(.horizontal, 10).frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.surface))
+                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, lineWidth: 1))
+                    .contentTransition(.numericText())
+                    .transition(.opacity)
+            }
             // shortcut: export pipeline lands in Phase 3; button is present but disabled.
             GlassOrbButton(title: "Export", systemImage: "square.and.arrow.up", primary: true, disabled: true) {}
         }

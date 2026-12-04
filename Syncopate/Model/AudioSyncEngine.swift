@@ -62,23 +62,25 @@ enum AudioSyncEngine {
 
     // MARK: Correlation
 
-    /// GCC-PHAT lag in samples: master[lag + n] ≈ scratch[n]. Whitening keeps the peak sharp through room coloration.
+    /// GCC-PHAT-β lag in samples: master[lag + n] ≈ scratch[n]. Whitening keeps the peak sharp through room coloration.
     /// Only lags where at least half of the shorter signal overlaps are considered.
-    static func coarseLag(master m: [Float], scratch s: [Float]) -> Int {
+    static func coarseLag(master m: [Float], scratch s: [Float], beta: Float = 0.7) -> Int {
         var n = 8
         while n < m.count + s.count { n <<= 1 }
         let zero = [Float](repeating: 0, count: n)
-        let fwd = try! vDSP.DiscreteFourierTransform(previous: nil, count: n, direction: .forward, transformType: .complexComplex, ofType: Float.self)
-        let inv = try! vDSP.DiscreteFourierTransform(previous: fwd, count: n, direction: .inverse, transformType: .complexComplex, ofType: Float.self)
-        let (mr, mi) = fwd.transform(inputReal: m + zero[m.count...], inputImaginary: zero)
-        let (sr, si) = fwd.transform(inputReal: s + zero[s.count...], inputImaginary: zero)
+        func padded(_ x: [Float]) -> [Float] { x + [Float](repeating: 0, count: n - x.count) }
+        let fwd: vDSP.DiscreteFourierTransform<Float> = try! .init(count: n, direction: .forward, transformType: .complexComplex, ofType: Float.self)
+        let inv: vDSP.DiscreteFourierTransform<Float> = try! .init(previous: fwd, count: n, direction: .inverse, transformType: .complexComplex, ofType: Float.self)
+        let (mr, mi) = fwd.transform(real: padded(m), imaginary: zero)
+        let (sr, si) = fwd.transform(real: padded(s), imaginary: zero)
         // M · conj(S)
         var xr = vDSP.add(vDSP.multiply(mr, sr), vDSP.multiply(mi, si))
         var xi = vDSP.subtract(vDSP.multiply(mi, sr), vDSP.multiply(mr, si))
-        let mag = vDSP.add(1e-9, vDSP.hypot(xr, xi))
+        // PHAT-β: partial whitening. Full PHAT (β = 1) lets noise-only bins drown tonal material (pads, sustained chords).
+        let mag = vForce.pow(bases: vDSP.add(1e-9, vDSP.hypot(xr, xi)), exponents: [Float](repeating: beta, count: n))
         xr = vDSP.divide(xr, mag)
         xi = vDSP.divide(xi, mag)
-        let r = inv.transform(inputReal: xr, inputImaginary: xi).real
+        let r = inv.transform(real: xr, imaginary: xi).real
 
         let minOverlap = max(1, min(s.count, m.count) / 2)
         var best = -Float.infinity, bestLag = 0
@@ -140,8 +142,9 @@ enum AudioSyncEngine {
 
     /// Full sync of one scratch file against one master.
     static func sync(scratch: URL, master: URL, scratch8k: [Float]? = nil, master8k: [Float]? = nil) async throws -> SyncResult {
-        let s = try await scratch8k ?? readMono(scratch, sampleRate: coarseRate)
-        let m = try await master8k ?? readMono(master, sampleRate: coarseRate)
+        var s = scratch8k ?? [], m = master8k ?? []
+        if scratch8k == nil { s = try await readMono(scratch, sampleRate: coarseRate) }
+        if master8k == nil { m = try await readMono(master, sampleRate: coarseRate) }
         guard !s.isEmpty, !m.isEmpty else { throw SyncError.noAudio }
         let lag = coarseLag(master: m, scratch: s)
         var r = try await refine(scratch: scratch, master: master, coarse: Double(lag) / coarseRate)

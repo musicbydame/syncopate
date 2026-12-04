@@ -42,3 +42,18 @@ targets:
         # unsandboxed: watches and reads user-chosen folders anywhere on disk
         ENABLE_APP_SANDBOX: NO
         GENERATE_INFOPLIST_FILE: NO
+    scheme:
+      testTargets:
+        - SyncopateTests
+  SyncopateTests:
+    type: bundle.unit-test
+    platform: macOS
+    # Engines are pure (no app state), so tests compile them directly; no host app needed.
+    sources:
+      - Tests
+      - Syncopate/Model/AudioSyncEngine.swift
+      - Syncopate/Model/BeatGridAnalyzer.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.musicbydame.syncopate.tests
+        GENERATE_INFOPLIST_FILE: YES

@@ -37,9 +37,9 @@ struct PlayerLayerView: NSViewRepresentable {
         let playerLayer = AVPlayerLayer()
         override init(frame: NSRect) {
             super.init(frame: frame)
-            wantsLayer = true
             playerLayer.videoGravity = .resizeAspectFill
-            layer = playerLayer
+            layer = playerLayer  // layer before wantsLayer = layer-hosting, so AppKit doesn't replace it
+            wantsLayer = true
         }
         required init?(coder: NSCoder) { nil }
     }

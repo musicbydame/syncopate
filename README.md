@@ -28,7 +28,7 @@ It does that one job and skips the general-editor features, so there's no tool p
 
 ## What's working today
 
-Syncopate is being built in five phases. **Phase 1, the shell, is done.** Each screenshot here is the real app running against real clips.
+Syncopate is being built in five phases. **Phase 1 (the shell) and Phase 2 (audio sync, beat grid and live preview) are done.** Each screenshot here is the real app running against real clips.
 
 ### Drop Queue that watches a folder
 
@@ -38,12 +38,42 @@ Syncopate is being built in five phases. **Phase 1, the shell, is done.** Each s
 - **Read-only sources.** Thumbnails and caches go to `~/Library/Caches/Syncopate`, keyed by path and modification time. Nothing is ever written next to your footage.
 - **Metadata at a glance.** Each tile shows duration and a status pill (`Processing → Synced → Ready → Exported`). The inspector reads out SMPTE timecode, aspect ratio, resolution class and frame rate, for example `9:16 | 4K | 24 fps`.
 
+### Audio locks to the master on its own
+
+- **Auto-match.** On ingest, the clip's camera audio is compared against the most likely files in your Masters/Bounces folder (filename overlap first, then most recent). The best one above the confidence threshold gets linked. You can also drag a WAV, AIFF or M4A onto the inspector to link or swap it.
+- **Sub-millisecond offset.** A whitened FFT cross-correlation (GCC-PHAT-β via `vDSP`) at 8 kHz finds the rough position, then a 48 kHz search with parabolic interpolation refines it. In tests it recovers known offsets within 0.03 ms between a 44.1 kHz master and a 48 kHz phone clip.
+- **Non-destructive mix.** Playback is an `AVMutableComposition`: the source video, the master placed at the detected offset (no drift), and the camera mic, raw and 250 Hz high-passed. Studio mode is 0% camera mic; Club mode blends in 15% of the high-passed room sound. 10 ms ramps at trim points and on every A/B switch prevent clicks.
+- **Fine-tune.** ±1 ms and ±1 frame nudges, with a zoomed ±10 ms view of the strongest transient so you can see the two waveforms line up.
+- **Loudness.** Integrated LUFS (BS.1770 gating) and 4× oversampled true peak are measured on the synced section, with −14 / −12 LUFS / Raw targets and a −1.0 / −1.5 dBTP ceiling.
+
+### Beat grid and drop
+
+- **BPM and beats.** Spectral-flux onsets and a comb-filter tempo search between 85 and 175 BPM (it prefers double time when half time scores about the same).
+- **Drop.** The beat where low-end energy over the next 16 beats rises most against the previous 16.
+- Both are drawn on the master lane with the waveform. Scrubbing snaps to beats and the drop with a trackpad haptic tick.
+- Analysis is cached as JSON per clip, so reopening a clip is instant.
+
+### Preview and shortcuts
+
+- **9:16 canvas** that center-crops 16:9 footage, with **IG Reels / TikTok / Both** safe-zone overlays and a **Phone Check** pop-out window.
+- **Shortcuts:**
+
+| Key | Action |
+|---|---|
+| `Space` | Play / pause |
+| `L` | Loop the 0–3 s hook (gapless) |
+| `B` | Jump to the drop |
+| `M` | A/B the camera audio against the synced master |
+| `F` | FX bypass (Phase 3 shaders use this) |
+| `←` / `→` | Step one frame |
+| `⇧←` / `⇧→` | Step one beat |
+
 ### Editor layout
 
 - **Top bar.** Breadcrumb of folder and clip, a collapsible queue (`⌘0`), and the Export button.
 - **Stage.** A 9:16 preview with a transport bar and frame-accurate seeking. One `AVPlayer` drives the preview, timecode and playhead.
 - **Inspector.** Exactly four tabs: **Audio, Hook, Captions, FX**.
-- **Timeline.** Full width, with three lanes: **V1 Video** with a filmstrip, **A1 Master** and **FX Overlay**. The ruler's tick spacing adapts to clip length.
+- **Timeline.** Full width, with three lanes: **V1 Video** (filmstrip with drag-to-trim handles), **A1 Master** (waveform, beat grid, drop, sync lock badge) and **FX Overlay**. The ruler's tick spacing adapts to clip length.
 
 ### Settings that already define the whole pipeline
 
@@ -79,8 +109,8 @@ Syncopate uses a "sunset editorial" look: deep obsidian and lavender surfaces, v
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | App shell, theme, Drop Queue, preview, timeline, Settings | ✅ Done |
-| 2 | Audio sync to master (cross-correlation), master waveform + beat grid, Metal 9:16 canvas with safe zones | Next |
-| 3 | Metal FX pills on the FX lane, loudness-normalized export (LUFS / true-peak) | Planned |
+| 2 | Audio sync to master (cross-correlation), beat grid + drop, 9:16 preview with safe zones, producer shortcuts | ✅ Done |
+| 3 | Metal compositor and FX pills on the FX lane, loudness-normalized export (LUFS / true-peak) | Next |
 | 4 | On-device word-level captions via whisper, four caption presets | Planned |
 | 5 | Hook suggestions via `claude -p`, using keyframes, BPM, drop timing and your voice rules | Planned |
 
@@ -93,6 +123,7 @@ brew install xcodegen
 git clone <this repo> && cd <repo>
 xcodegen generate
 open Syncopate.xcodeproj   # or: xcodebuild -scheme Syncopate build
+xcodebuild -scheme Syncopate test   # sync accuracy + beat/drop unit tests
 ```
 
 The Xcode project is generated from `project.yml` and isn't checked in.
@@ -106,9 +137,12 @@ The app isn't sandboxed on purpose: it watches and reads folders you choose anyw
 ```
 Syncopate/
   App/       app entry, UserDefaults keys
-  Model/     Clip + Timecode, DropQueue (FSEvents + indexing), Playback (shared AVPlayer)
-  Views/     RootView, QueueRail, StageView, InspectorView, TimelineView, SettingsView
+  Model/     Clip + Timecode, DropQueue (FSEvents + indexing), ClipPipeline (ingest stages + cache),
+             AudioSyncEngine (vDSP sync, HPF, loudness), BeatGridAnalyzer, Playback (composition + mix)
+  Views/     RootView, QueueRail, StageView, PreviewCanvasView, InspectorView, AudioInspectorView,
+             TimelineView, SettingsView
   Theme/     tokens, glass components, dither-wave overlay
 design/      logo explorations, final brand assets, editor mockup
 docs/        screenshots
+Tests/       Swift Testing: sync offset/resampling/loudness, BPM/beat/drop
 ```

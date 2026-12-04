@@ -225,7 +225,7 @@ private struct LockBadge: View {
 struct CountingText: View, Animatable {
     var value: Double
     var suffix = ""
-    var animatableData: Double {
+    nonisolated var animatableData: Double {
         get { value }
         set { value = newValue }
     }

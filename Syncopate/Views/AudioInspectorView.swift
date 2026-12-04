@@ -1,0 +1,197 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Audio tab: master link, sync fine-tune, camera blend, loudness. 2–3 controls per group.
+struct AudioInspectorView: View {
+    @Environment(DropQueue.self) private var queue
+    @Environment(Playback.self) private var playback
+    @AppStorage(Prefs.clubBlend) private var clubBlend = 0.15
+    var clip: Clip
+    @State private var dropTargeted = false
+
+    private var a: ClipAnalysis? { clip.analysis }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            masterCard
+            if clip.isLinked { fineTune }
+            mixGroup
+            if clip.isLinked { loudnessGroup }
+        }
+        .animation(Theme.Motion.enter, value: clip.isLinked)
+    }
+
+    // MARK: Master
+
+    private var masterCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "waveform").foregroundStyle(clip.isLinked ? Theme.music : Theme.muted)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(a?.masterPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "No master linked")
+                        .font(Theme.Fonts.medium(13.5)).foregroundStyle(Theme.slate)
+                        .lineLimit(1).truncationMode(.middle)
+                    Text(subline).font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 4)
+                GlassChip(chipText, tone: clip.isLinked ? .mint : (clip.status == .processing ? .amber : .neutral))
+                    .contentTransition(.opacity)
+            }
+            HStack {
+                Text("Drop a WAV / AIFF here").font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
+                Spacer()
+                MiniPillButton(title: clip.isLinked ? "Swap…" : "Link master…") { pickMaster() }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(dropTargeted ? Theme.accentTint : Theme.surface2))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .strokeBorder(dropTargeted ? Theme.accent : Theme.line, style: StrokeStyle(lineWidth: 1, dash: dropTargeted ? [4, 3] : [])))
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first(where: { AudioSyncEngine.audioExtensions.contains($0.pathExtension.lowercased()) }) else { return false }
+            queue.link(master: url, to: clip.id)
+            return true
+        } isTargeted: { t in withAnimation(Theme.Motion.micro) { dropTargeted = t } }
+    }
+
+    private var subline: String {
+        var parts: [String] = []
+        if let bpm = a?.grid?.bpm { parts.append(String(format: "%.1f BPM", bpm)) }
+        if clip.isLinked, let c = a?.confidence { parts.append("match \(Int(c * 100))%") }
+        if clip.status == .processing { parts.append("analyzing…") }
+        return parts.isEmpty ? "Auto-match from Masters folder" : parts.joined(separator: " · ")
+    }
+
+    private var chipText: String {
+        if clip.isLinked { return String(format: "Synced · %.1f ms", clip.edit.nudge * 1000) }
+        return clip.status == .processing ? "Syncing" : "Unlinked"
+    }
+
+    private func pickMaster() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio]
+        panel.directoryURL = URL(fileURLWithPath: UserDefaults.standard.string(forKey: Prefs.mastersFolder) ?? Prefs.defaultMastersFolder)
+        if panel.runModal() == .OK, let url = panel.url { queue.link(master: url, to: clip.id) }
+    }
+
+    // MARK: Fine-tune
+
+    private var fineTune: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                label("Offset")
+                Spacer()
+                Text(String(format: "%+.2f ms", ((a?.offset ?? 0) + clip.edit.nudge) * 1000))
+                    .font(Theme.Fonts.mono(13, weight: .medium)).foregroundStyle(Theme.slate)
+                    .contentTransition(.numericText())
+            }
+            HStack(spacing: 6) {
+                let frame = 1 / (clip.fps ?? 30)
+                nudge("−1f", -frame); nudge("−1ms", -0.001); nudge("+1ms", 0.001); nudge("+1f", frame)
+                Spacer()
+                if clip.edit.nudge != 0 { MiniPillButton(title: "Reset") { setNudge(0) } }
+            }
+            TransientView(camera: a?.transientCamera ?? [], master: a?.transientMaster ?? [], nudge: clip.edit.nudge)
+                .frame(height: 54)
+        }
+    }
+
+    private func nudge(_ title: String, _ delta: Double) -> some View {
+        MiniPillButton(title: title) { setNudge(clip.edit.nudge + delta) }
+    }
+
+    private func setNudge(_ v: Double) {
+        withAnimation(Theme.Motion.short) { queue.updateEdit(clip.id) { $0.nudge = (v * 1e6).rounded() / 1e6 } }
+    }
+
+    // MARK: Mix
+
+    private var mixGroup: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                label("Camera mic")
+                Spacer()
+                GlassSegmentBar(options: [(0.0, "Studio"), (clubBlend, "Club")], selection: Binding(
+                    get: { clip.edit.blend },
+                    set: { v in queue.updateEdit(clip.id) { $0.blend = v } }))
+            }
+            HStack(spacing: 10) {
+                Slider(value: Binding(get: { clip.edit.blend }, set: { v in queue.updateEdit(clip.id, persist: false) { $0.blend = v } }),
+                       in: 0...0.5) { editing in if !editing { queue.updateEdit(clip.id) { _ in } } }
+                    .tint(Theme.accent)
+                    .disabled(!clip.isLinked)
+                Text("\(Int((clip.edit.blend * 100).rounded()))%")
+                    .font(Theme.Fonts.mono(12.5)).foregroundStyle(Theme.muted).frame(width: 36, alignment: .trailing)
+            }
+            if clip.edit.blend > 0 && clip.isLinked {
+                GlassChip("HPF 250 Hz", tone: .violet).transition(.opacity)
+            }
+        }
+        .animation(Theme.Motion.short, value: clip.edit.blend > 0)
+    }
+
+    // MARK: Loudness
+
+    private var loudnessGroup: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                label("Loudness")
+                Spacer()
+                GlassSegmentBar(options: [("-14", "−14 LUFS"), ("-12", "−12"), ("raw", "Raw")], selection: Binding(
+                    get: { clip.edit.loudness }, set: { v in queue.updateEdit(clip.id) { $0.loudness = v } }))
+            }
+            HStack {
+                label("Ceiling")
+                Spacer()
+                GlassSegmentBar(options: [(-1.0, "−1.0 dBTP"), (-1.5, "−1.5")], selection: Binding(
+                    get: { clip.edit.truePeak }, set: { v in queue.updateEdit(clip.id) { $0.truePeak = v } }))
+            }
+            HStack(spacing: 8) {
+                if let lufs = a?.lufs, let tp = a?.truePeak {
+                    GlassChip(String(format: "%.1f LUFS · %.1f dBTP", lufs, tp))
+                    if let g = playback.masterGainDB { GlassChip(String(format: "%+.1f dB", g), tone: .violet) }
+                } else {
+                    Text("Measuring…").font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
+                }
+            }
+        }
+    }
+
+    private func label(_ s: String) -> some View {
+        Text(s).font(Theme.Fonts.body(13)).foregroundStyle(Theme.muted)
+    }
+}
+
+/// Zoomed ±10 ms around the strongest transient: master (violet) vs camera (pink, shifted by the nudge).
+private struct TransientView: View {
+    var camera: [Float]
+    var master: [Float]
+    var nudge: Double
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Canvas { ctx, size in
+            let half = master.count / 2, span = 480  // ±10 ms at 48 kHz
+            ctx.fill(Path(CGRect(x: size.width / 2, y: 0, width: 1, height: size.height)),
+                     with: .color(Theme.resolve(Theme.line2, for: scheme)))
+            guard half > span else { return }
+            let shift = Int((nudge * 48000).rounded())
+            func draw(_ x: [Float], offset: Int, color: Color) {
+                var p = Path()
+                for k in stride(from: -span, through: span, by: 2) {
+                    let i = half + k + offset
+                    guard i >= 0, i < x.count else { continue }
+                    let pt = CGPoint(x: CGFloat(k + span) / CGFloat(2 * span) * size.width,
+                                     y: size.height / 2 - CGFloat(x[i]) * size.height * 0.45)
+                    p.isEmpty ? p.move(to: pt) : p.addLine(to: pt)
+                }
+                ctx.stroke(p, with: .color(color), lineWidth: 1.2)
+            }
+            draw(master, offset: 0, color: Theme.resolve(Theme.music, for: scheme))
+            draw(camera, offset: -shift, color: Theme.resolve(Theme.audience, for: scheme).opacity(0.85))
+        }
+        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.surface3.opacity(0.6)))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+}

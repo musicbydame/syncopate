@@ -24,7 +24,7 @@ enum BeatGridAnalyzer {
         var flux = [Float](repeating: 0, count: frames)
         var low = [Float](repeating: 0, count: frames)
         for f in 0..<frames {
-            let (re, im) = dft.transform(inputReal: vDSP.multiply(x[(f * hop)..<(f * hop + n)], window), inputImaginary: zero)
+            let (re, im) = dft.transform(real: vDSP.multiply(x[(f * hop)..<(f * hop + n)], window), imaginary: zero)
             let mag = vDSP.hypot(re[0..<(n / 2)], im[0..<(n / 2)])
             low[f] = vDSP.sumOfSquares(mag[1...lowBins])
             let comp = vForce.log(vDSP.add(1, vDSP.multiply(100, mag)))
@@ -60,13 +60,17 @@ enum BeatGridAnalyzer {
         }
         func period(_ bpm: Double) -> Double { 60 * fps / bpm }
 
-        var bpm = stride(from: minBPM, through: maxBPM, by: 0.5).max { comb(period($0), phaseStep: 1).score < comb(period($1), phaseStep: 1).score }!
+        let scores = stride(from: minBPM, through: maxBPM, by: 0.5).map { ($0, comb(period($0), phaseStep: 1).score) }
+        var (bpm, top) = scores.max { $0.1 < $1.1 }!
+        // Half-time scores the same on a pure on-beat pattern; prefer the double tempo when it is nearly as strong (e.g. 174 DnB).
+        if let double = scores.first(where: { abs($0.0 - bpm * 2) < 0.26 }), double.1 >= 0.9 * top { (bpm, top) = double }
         bpm = stride(from: bpm - 0.6, through: bpm + 0.6, by: 0.02).max { comb(period($0), phaseStep: 0.5).score < comb(period($1), phaseStep: 0.5).score }!
         let p = period(bpm)
         let phase = comb(p, phaseStep: 0.25).phase
 
-        // Flux peaks as the onset reaches the window centre.
-        let latency = Double(n) / 2 / sr
+        // Log-compressed flux peaks while the onset is still entering the window (~84% in), not at its centre.
+        // Calibrated on synthetic hats/kicks (BeatGridAnalyzerTests); recheck against real stems if grids drift.
+        let latency = 0.84 * Double(n) / sr
         var beats: [Double] = []
         var t = phase
         while t < Double(frames - 1) { beats.append(t / fps + latency); t += p }

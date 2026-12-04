@@ -63,20 +63,9 @@ struct InspectorView: View {
 
     @ViewBuilder private var audio: some View {
         if let clip = queue.selected {
-            VStack(alignment: .leading, spacing: 10) {
-                row("Status", clip.status.rawValue)
-                row("Frame", clip.size.map { "\(Int($0.width))×\(Int($0.height))" } ?? "—")
-                note("Master sync, offset and loudness arrive in Phase 2.")
-            }
-        }
-    }
-
-    private func row(_ k: String, _ v: String) -> some View {
-        HStack {
-            Text(k).font(Theme.Fonts.body(13)).foregroundStyle(Theme.muted)
-            Spacer()
-            Text(v).font(Theme.Fonts.mono(13)).foregroundStyle(Theme.slate)
-                .lineLimit(1).truncationMode(.middle)
+            ScrollView { AudioInspectorView(clip: clip) }.scrollIndicators(.never)
+        } else {
+            note("Select a clip in the Drop Queue.")
         }
     }
 
