@@ -11,6 +11,8 @@ enum Prefs {
 
     // Audio & Sync
     static let syncConfidence = "syncConfidence"
+    /// true: masters are auto-aligned and the waveform is locked; false: free edit, drag the master by hand.
+    static let autoSync = "autoSync"
     static let studioBlend = "studioBlend"
     static let clubBlend = "clubBlend"
     static let targetLUFS = "targetLUFS"

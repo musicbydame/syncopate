@@ -7,6 +7,7 @@ struct AudioInspectorView: View {
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
     @AppStorage(Prefs.clubBlend) private var clubBlend = 0.15
+    @AppStorage(Prefs.autoSync) private var autoSync = true
     var clip: Clip
     @State private var dropTargeted = false
 
@@ -14,12 +15,31 @@ struct AudioInspectorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
+            syncMode
             masterCard
             if clip.isLinked { fineTune }
             mixGroup
             if clip.isLinked { loudnessGroup }
         }
         .animation(Theme.Motion.enter, value: clip.isLinked)
+    }
+
+    // MARK: Sync mode
+
+    private var syncMode: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                label("Sync")
+                Spacer()
+                GlassSegmentBar(options: [(true, "Auto sync"), (false, "Free edit")], selection: $autoSync)
+            }
+            Text(autoSync ? "Masters snap to the camera audio." : "Drag the master lane to place it by hand.")
+                .font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
+        }
+        .onChange(of: autoSync) { _, auto in
+            // Back to Auto: re-align this clip, dropping the hand placement.
+            if auto, let path = a?.masterPath { queue.link(master: URL(fileURLWithPath: path), to: clip.id) }
+        }
     }
 
     // MARK: Master
@@ -58,13 +78,16 @@ struct AudioInspectorView: View {
     private var subline: String {
         var parts: [String] = []
         if let bpm = a?.grid?.bpm { parts.append(String(format: "%.1f BPM", bpm)) }
-        if clip.isLinked, let c = a?.confidence { parts.append("match \(Int(c * 100))%") }
+        if clip.isLinked, let c = a?.confidence, c > 0 { parts.append("match \(Int(c * 100))%") }
         if clip.status == .processing { parts.append("analyzing…") }
         return parts.isEmpty ? "Auto-match from Masters folder" : parts.joined(separator: " · ")
     }
 
     private var chipText: String {
-        if clip.isLinked { return String(format: "Synced · %.1f ms", clip.edit.nudge * 1000) }
+        if clip.isLinked {
+            return autoSync ? String(format: "Synced · %.1f ms", clip.edit.nudge * 1000)
+                            : String(format: "Free · %+.2f s", (a?.offset ?? 0) + clip.edit.nudge)
+        }
         return clip.status == .processing ? "Syncing" : "Unlinked"
     }
 

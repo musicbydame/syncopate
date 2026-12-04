@@ -237,10 +237,14 @@ enum AudioSyncEngine {
         return out
     }
 
-    /// Max-abs envelope in `buckets` bins for the waveform lane.
+    /// RMS envelope in `buckets` bins for the waveform lane (max-abs flatlines on brickwalled masters).
     static func peaks(_ x: [Float], buckets: Int) -> [Float] {
-        guard !x.isEmpty, buckets > 0 else { return [] }
-        let size = max(1, x.count / buckets)
-        return stride(from: 0, to: x.count, by: size).map { vDSP.maximumMagnitude(x[$0..<min(x.count, $0 + size)]) }
+        guard buckets > 0 else { return [] }
+        return peaks(x, size: max(1, x.count / buckets))
+    }
+
+    static func peaks(_ x: [Float], size: Int) -> [Float] {
+        guard !x.isEmpty, size > 0 else { return [] }
+        return stride(from: 0, to: x.count, by: size).map { vDSP.rootMeanSquare(x[$0..<min(x.count, $0 + size)]) }
     }
 }

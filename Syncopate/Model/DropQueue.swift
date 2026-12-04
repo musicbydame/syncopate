@@ -126,6 +126,28 @@ final class DropQueue {
         Task { await analyze(id, master: master) }
     }
 
+    /// Free edit: bakes the slide (plus any nudge) into the master offset, then re-measures beats and loudness there.
+    func slideMaster(_ id: Clip.ID, by delta: Double) {
+        guard let i = clips.firstIndex(where: { $0.id == id }), var a = clips[i].analysis, a.masterPath != nil,
+              let duration = clips[i].duration else { return }
+        let shift = clips[i].edit.nudge + delta
+        a.offset = ((a.offset + shift) * 1e6).rounded() / 1e6
+        // Shift the old grid so the lane stays put until the new one lands.
+        a.grid = a.grid.map { BeatGrid(bpm: $0.bpm, beats: $0.beats.map { $0 - shift }, drop: $0.drop.map { $0 - shift }) }
+        a.lufs = nil
+        a.truePeak = nil
+        clips[i].analysis = a
+        clips[i].edit.nudge = 0
+        ClipPipeline.save(.init(analysis: a, edit: clips[i].edit), for: id)
+        Task {
+            let measured = await ClipPipeline.remeasure(a, duration: duration)
+            // A newer slide or relink wins.
+            guard let j = clips.firstIndex(where: { $0.id == id }), clips[j].analysis == a else { return }
+            withAnimation(Theme.Motion.short) { clips[j].analysis = measured }
+            ClipPipeline.save(.init(analysis: measured, edit: clips[j].edit), for: id)
+        }
+    }
+
     /// Edits are cheap state; `persist: false` while a drag is in flight, then once on release.
     func updateEdit(_ id: Clip.ID, persist: Bool = true, _ change: (inout ClipEdit) -> Void) {
         guard let i = clips.firstIndex(where: { $0.id == id }) else { return }

@@ -98,7 +98,8 @@ struct TimelineView: View {
         var target = t
         var snapped: Double?
         if let grid = clip?.analysis?.grid {
-            let points = grid.beats + (grid.drop.map { [$0] } ?? [])
+            let shift = clip?.edit.nudge ?? 0  // beats were found at nudge 0; they move with the master
+            let points = (grid.beats + (grid.drop.map { [$0] } ?? [])).map { $0 - shift }
             if let near = points.min(by: { abs($0 - t) < abs($1 - t) }), abs(near - t) / duration * Double(width) < 8 {
                 target = near
                 snapped = near
@@ -168,71 +169,112 @@ struct TimelineView: View {
     }
 }
 
-/// Waveform, beat grid, drop marker and the sync lock badge.
+/// Waveform, beat grid, drop marker and the sync badge. Free edit: drag the lane to slide the master.
 private struct MasterLane: View {
+    @Environment(DropQueue.self) private var queue
+    @Environment(Playback.self) private var playback
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage(Prefs.autoSync) private var autoSync = true
     var clip: Clip?
     var x: (Double) -> CGFloat
-    @Environment(\.colorScheme) private var scheme
+    /// Seconds of slide while a free-edit drag is in flight; committed to `nudge` on release.
+    @State private var drag = 0.0
 
     var body: some View {
-        let a = clip?.analysis
+        let free = !autoSync && clip?.isLinked == true
+        let shift = (clip?.edit.nudge ?? 0) + drag
         ZStack(alignment: .topTrailing) {
             Canvas { ctx, size in
-                guard let a, let duration = clip?.duration, duration > 0 else { return }
-                let wave = Theme.resolve(clip?.isLinked == true ? Theme.music : Theme.muted, for: scheme)
+                guard let clip, let a = clip.analysis, let duration = clip.duration, duration > 0 else { return }
                 let mid = size.height / 2
-                if !a.peaks.isEmpty {
-                    let step = size.width / CGFloat(a.peaks.count)
-                    var path = Path()
-                    for (i, p) in a.peaks.enumerated() {
-                        let h = max(1, CGFloat(min(p, 1)) * (size.height / 2 - 6))
-                        path.addRect(CGRect(x: CGFloat(i) * step, y: mid - h, width: max(1, step * 0.8), height: h * 2))
-                    }
-                    ctx.fill(path, with: .color(wave.opacity(0.75)))
-                }
+                // Grid sits behind the wave: faint bar lines, short beat ticks top and bottom.
                 if let grid = a.grid {
                     let tick = Theme.resolve(Theme.amber, for: scheme)
                     for (i, b) in grid.beats.enumerated() {
-                        let bx = x(b)
-                        let bar = i % 4 == 0
-                        ctx.fill(Path(CGRect(x: bx, y: 0, width: 1, height: bar ? size.height : 8)), with: .color(tick.opacity(bar ? 0.45 : 0.7)))
+                        let bx = x(b - shift)
+                        guard bx >= 0, bx <= size.width else { continue }
+                        if i % 4 == 0 {
+                            ctx.fill(Path(CGRect(x: bx, y: 0, width: 1, height: size.height)), with: .color(tick.opacity(0.22)))
+                        }
+                        ctx.fill(Path(CGRect(x: bx, y: 0, width: 1, height: 5)), with: .color(tick.opacity(0.7)))
+                        ctx.fill(Path(CGRect(x: bx, y: size.height - 5, width: 1, height: 5)), with: .color(tick.opacity(0.7)))
                     }
-                    if let drop = grid.drop {
-                        let dx = x(drop)
-                        let accent = Theme.resolve(Theme.accent, for: scheme)
-                        ctx.fill(Path(CGRect(x: dx - 1, y: 0, width: 2, height: size.height)), with: .color(accent))
-                        ctx.draw(Text("DROP").font(Theme.Fonts.mono(10, weight: .medium)).foregroundStyle(accent),
-                                 at: CGPoint(x: dx + 5, y: size.height - 9), anchor: .leading)
+                }
+                if !a.peaks.isEmpty {
+                    let wave = Theme.resolve(clip.isLinked ? Theme.music : Theme.muted, for: scheme)
+                    let top = max(a.peaks.max() ?? 1, 1e-6)
+                    let pitch: CGFloat = 3, barWidth: CGFloat = 2
+                    let played = x(playback.time), trimIn = x(clip.edit.trimIn), trimOut = x(clip.trimOut)
+                    var lit = Path(), ahead = Path(), cut = Path()
+                    for j in 0..<Int(size.width / pitch) {
+                        let x0 = CGFloat(j) * pitch
+                        let t0 = Double(x0 / size.width) * duration, t1 = Double((x0 + pitch) / size.width) * duration
+                        // peaksRate: whole master, so read at the current offset; else peaks span the clip.
+                        let (s0, s1) = a.peaksRate.map { r in ((a.offset + shift + t0) * r, (a.offset + shift + t1) * r) }
+                            ?? (t0 / duration * Double(a.peaks.count), t1 / duration * Double(a.peaks.count))
+                        let i0 = max(0, Int(s0)), i1 = min(a.peaks.count, max(i0 + 1, Int(s1.rounded(.up))))
+                        guard i0 < i1 else { continue }
+                        let v = CGFloat(a.peaks[i0..<i1].max()! / top)
+                        let h = max(1, pow(v, 0.8) * (mid - 7))
+                        let bar = Path(roundedRect: CGRect(x: x0, y: mid - h, width: barWidth, height: h * 2), cornerRadius: 1)
+                        if x0 < trimIn || x0 > trimOut { cut.addPath(bar) } else if x0 < played { lit.addPath(bar) } else { ahead.addPath(bar) }
                     }
+                    ctx.fill(cut, with: .color(wave.opacity(0.18)))
+                    ctx.fill(ahead, with: .color(wave.opacity(0.5)))
+                    ctx.fill(lit, with: .color(wave))
+                }
+                if let drop = a.grid?.drop {
+                    let dx = x(drop - shift)
+                    let accent = Theme.resolve(Theme.accent, for: scheme)
+                    ctx.fill(Path(CGRect(x: dx - 1, y: 0, width: 2, height: size.height)), with: .color(accent))
+                    ctx.draw(Text("DROP").font(Theme.Fonts.mono(10, weight: .medium)).foregroundStyle(accent),
+                             at: CGPoint(x: dx + 5, y: size.height - 9), anchor: .leading)
                 }
             }
             if let clip {
-                LockBadge(clip: clip).padding(6)
+                LockBadge(clip: clip, free: free, position: (clip.analysis?.offset ?? 0) + shift).padding(6)
             }
         }
+        .contentShape(Rectangle())
+        .onHover { inside in if free { inside ? NSCursor.openHand.push() : NSCursor.pop() } }
+        .highPriorityGesture(DragGesture(minimumDistance: 2)
+            .onChanged { v in
+                guard let duration = clip?.duration, duration > 0 else { return }
+                drag = -Double(v.translation.width / x(duration)) * duration  // drag right = master plays later
+            }
+            .onEnded { _ in
+                guard let clip else { return }
+                if drag != 0 { queue.slideMaster(clip.id, by: drag) }
+                drag = 0
+            }, including: free ? .all : .none)
     }
 }
 
-/// `🔒 0.0 ms`: on sync, counts down from the raw detected offset to the residual nudge.
+/// Auto: `🔒 0.0 ms`, counting down from the raw detected offset to the residual nudge. Free: where the master sits.
 private struct LockBadge: View {
     var clip: Clip
+    var free: Bool
+    /// Master time at the clip's first frame.
+    var position: Double
     @State private var shown: Double = 0
 
     var body: some View {
         let linked = clip.isLinked
         HStack(spacing: 5) {
-            Image(systemName: linked ? "lock.fill" : "lock.open")
-            if linked {
+            Image(systemName: free ? "hand.draw" : linked ? "lock.fill" : "lock.open")
+            if free {
+                Text(String(format: "Free %+.2f s", position)).monospacedDigit()
+            } else if linked {
                 CountingText(value: shown, suffix: " ms")
             } else {
                 Text(clip.status == .processing ? "Syncing…" : "Unlinked")
             }
         }
         .font(Theme.Fonts.mono(11.5, weight: .medium))
-        .foregroundStyle(linked ? Theme.mint : Theme.muted)
+        .foregroundStyle(free ? Theme.accent : linked ? Theme.mint : Theme.muted)
         .padding(.horizontal, 8).frame(height: 22)
         .background(RoundedRectangle(cornerRadius: 4).fill(Theme.surface2.opacity(0.9)))
-        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(linked ? Theme.mint.opacity(0.35) : Theme.line, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(free ? Theme.accent.opacity(0.35) : linked ? Theme.mint.opacity(0.35) : Theme.line, lineWidth: 1))
         .onChange(of: clip.analysis?.offset, initial: true) { _, offset in
             guard let offset, linked else { return }
             shown = abs(offset) * 1000

@@ -39,11 +39,13 @@ enum ClipPipeline {
 
         let defaults = UserDefaults.standard
         let threshold = defaults.object(forKey: Prefs.syncConfidence) as? Double ?? Prefs.defaultSyncConfidence
+        let autoSync = defaults.object(forKey: Prefs.autoSync) as? Bool ?? true
         var match: (master: URL, lag: Int, confidence: Double, master8k: [Float])?
         if let manual, let m8 = try? await AudioSyncEngine.readMono(manual, sampleRate: rate), !m8.isEmpty {
-            let lag = AudioSyncEngine.coarseLag(master: m8, scratch: scratch8k)
-            match = (manual, lag, AudioSyncEngine.ncc(master: m8, scratch: scratch8k, lag: lag), m8)
-        } else if manual == nil, defaults.object(forKey: Prefs.autoProcess) as? Bool ?? true {
+            // Free edit: master starts at 0 and the user slides it on the timeline.
+            let lag = autoSync ? AudioSyncEngine.coarseLag(master: m8, scratch: scratch8k) : 0
+            match = (manual, lag, autoSync ? AudioSyncEngine.ncc(master: m8, scratch: scratch8k, lag: lag) : 0, m8)
+        } else if manual == nil, autoSync, defaults.object(forKey: Prefs.autoProcess) as? Bool ?? true {
             let folder = URL(fileURLWithPath: defaults.string(forKey: Prefs.mastersFolder) ?? Prefs.defaultMastersFolder)
             let names = AudioSyncEngine.candidates(in: folder, near: url.deletingPathExtension().lastPathComponent)
             match = await AudioSyncEngine.autoMatch(scratch8k: scratch8k, candidates: names, threshold: threshold)
@@ -52,7 +54,7 @@ enum ClipPipeline {
         var source8k = scratch8k
         if let match {
             let coarse = Double(match.lag) / rate
-            let fine = try? await AudioSyncEngine.refine(scratch: url, master: match.master, coarse: coarse)
+            let fine = autoSync ? try? await AudioSyncEngine.refine(scratch: url, master: match.master, coarse: coarse) : nil
             a.masterPath = match.master.path
             a.coarseOffset = coarse
             a.offset = fine?.offset ?? coarse
@@ -60,8 +62,12 @@ enum ClipPipeline {
             a.transientCamera = fine?.transientCamera ?? []
             a.transientMaster = fine?.transientMaster ?? []
             source8k = AudioSyncEngine.segment(match.master8k, start: Int((a.offset * rate).rounded()), count: n8)
+            // Whole master at 100 buckets/s, so the lane can redraw any offset while it is dragged.
+            a.peaks = AudioSyncEngine.peaks(match.master8k, size: 80)
+            a.peaksRate = rate / 80
+        } else {
+            a.peaks = AudioSyncEngine.peaks(AudioSyncEngine.segment(source8k, start: 0, count: n8), buckets: 1200)
         }
-        a.peaks = AudioSyncEngine.peaks(AudioSyncEngine.segment(source8k, start: 0, count: n8), buckets: 1200)
 
         // Camera mic, 250 Hz high-passed for the Club blend (room bass would phase against the master's sub).
         if let cam = try? await AudioSyncEngine.readMono(url, sampleRate: AudioSyncEngine.fineRate),
@@ -70,9 +76,14 @@ enum ClipPipeline {
             a.cameraFiltered = out.path
         }
         await onSynced(a)
+        return await measure(a, source8k: source8k, duration: duration)
+    }
 
-        a.grid = BeatGridAnalyzer.analyze(source8k, sampleRate: rate)
-        if let path = a.masterPath {
+    /// Stage 3 on the window the clip plays (master from `a.offset`, else camera audio): beats, drop, loudness.
+    static func measure(_ a: ClipAnalysis, source8k: [Float], duration: Double) async -> ClipAnalysis {
+        var a = a
+        a.grid = BeatGridAnalyzer.analyze(source8k, sampleRate: AudioSyncEngine.coarseRate)
+        if let path = a.masterPath, a.offset + duration > 0 {
             let fine = AudioSyncEngine.fineRate
             if let m48 = try? await AudioSyncEngine.readMono(URL(fileURLWithPath: path), sampleRate: fine, upTo: a.offset + duration) {
                 let seg = AudioSyncEngine.segment(m48, start: Int(a.offset * fine), count: Int(duration * fine))
@@ -80,6 +91,16 @@ enum ClipPipeline {
             }
         }
         return a
+    }
+
+    /// Free edit moved the master: re-run stage 3 on the new window.
+    static func remeasure(_ a: ClipAnalysis, duration: Double) async -> ClipAnalysis {
+        let rate = AudioSyncEngine.coarseRate
+        guard let path = a.masterPath, a.offset + duration > 0,
+              let m8 = try? await AudioSyncEngine.readMono(URL(fileURLWithPath: path), sampleRate: rate, upTo: a.offset + duration)
+        else { return a }
+        let source8k = AudioSyncEngine.segment(m8, start: Int((a.offset * rate).rounded()), count: Int(duration * rate))
+        return await measure(a, source8k: source8k, duration: duration)
     }
 
     /// Fast-scrub proxy: 16 small frames across the clip for the timeline filmstrip.
