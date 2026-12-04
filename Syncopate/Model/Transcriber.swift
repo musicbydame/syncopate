@@ -1,0 +1,161 @@
+import AVFoundation
+import Foundation
+
+/// Local whisper.cpp (`whisper-cli`, `brew install whisper-cpp`) with DTW token timing. Fully offline once the model is on disk.
+enum Transcriber {
+    struct Model: Hashable, Sendable { var id: String; var title: String; var dtw: String; var size: String }
+    static let models = [
+        Model(id: "large-v3-turbo", title: "Turbo", dtw: "large.v3.turbo", size: "1.6 GB"),
+        Model(id: "small", title: "Small", dtw: "small", size: "490 MB"),
+        Model(id: "base", title: "Base", dtw: "base", size: "150 MB"),
+    ]
+    static func model(_ id: String?) -> Model { models.first { $0.id == id } ?? models[0] }
+
+    enum Failure: LocalizedError {
+        case noCLI, noAudio, whisper(String)
+        var errorDescription: String? {
+            switch self {
+            case .noCLI: "whisper-cli not found. Install it with: brew install whisper-cpp"
+            case .noAudio: "This clip has no audio to transcribe."
+            case .whisper(let s): "whisper failed: \(s)"
+            }
+        }
+    }
+
+    static let modelsDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Syncopate/Models", isDirectory: true)
+    static func modelURL(_ m: Model) -> URL { modelsDir.appendingPathComponent("ggml-\(m.id).bin") }
+    /// Silero voice-activity model: skips the silences in a vocal stem that whisper otherwise fills with made-up lines.
+    static let vadFile = "ggml-silero-v5.1.2.bin"
+    static func hasModel(_ m: Model) -> Bool {
+        [modelURL(m), modelsDir.appendingPathComponent(vadFile)].allSatisfy { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    static var cli: URL? {
+        ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"].map(URL.init(fileURLWithPath:))
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    /// One-time downloads from the whisper.cpp Hugging Face repos (the VAD model is under 1 MB).
+    static func download(_ m: Model, progress: @escaping @Sendable (Double) -> Void) async throws {
+        if !FileManager.default.fileExists(atPath: modelsDir.appendingPathComponent(vadFile).path) {
+            try await fetch(URL(string: "https://huggingface.co/ggml-org/whisper-vad/resolve/main/\(vadFile)")!,
+                            to: modelsDir.appendingPathComponent(vadFile)) { _ in }
+        }
+        if !FileManager.default.fileExists(atPath: modelURL(m).path) {
+            try await fetch(URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-\(m.id).bin")!,
+                            to: modelURL(m), progress: progress)
+        }
+    }
+
+    private static func fetch(_ src: URL, to dest: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+        let (bytes, response) = try await URLSession.shared.bytes(from: src)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.whisper("model download failed") }
+        try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
+        let part = dest.appendingPathExtension("part")
+        FileManager.default.createFile(atPath: part.path, contents: nil)
+        let h = try FileHandle(forWritingTo: part)
+        defer { try? h.close() }
+        let total = Double(max(response.expectedContentLength, 1))
+        var buf = Data(capacity: 1 << 20), done = 0.0
+        for try await b in bytes {
+            buf.append(b)
+            if buf.count >= 1 << 20 {
+                try h.write(contentsOf: buf); done += Double(buf.count); buf.removeAll(keepingCapacity: true)
+                progress(done / total)
+            }
+        }
+        try h.write(contentsOf: buf)
+        try FileManager.default.moveItem(at: part, to: dest)  // only a finished file gets the real name
+    }
+
+    /// Which audio gets transcribed: a vocal stem beats the clean master, which beats the phone mic.
+    static func source(for clip: Clip) -> (url: URL, offset: Double, label: String) {
+        let offset = (clip.analysis?.offset ?? 0) + clip.edit.nudge
+        if let v = clip.edit.vocalPath { return (URL(fileURLWithPath: v), offset, "Vocal stem") }
+        if let m = clip.analysis?.masterPath { return (URL(fileURLWithPath: m), offset, "Synced master") }
+        return (clip.url, 0, "Camera mic")
+    }
+
+    /// Transcribes the clip's span of the source audio. Returned word times are clip seconds.
+    static func transcribe(_ clip: Clip, model m: Model, dictionary: [String],
+                           progress: @escaping @Sendable (Double) -> Void) async throws -> [CaptionWord] {
+        guard let cli else { throw Failure.noCLI }
+        guard let duration = clip.duration else { throw Failure.noAudio }
+        let src = source(for: clip)
+        let rate = 16000.0
+        let all = try await AudioSyncEngine.readMono(src.url, sampleRate: rate, upTo: src.offset + duration)
+        let pcm = AudioSyncEngine.segment(all, start: Int((src.offset * rate).rounded()), count: Int(duration * rate))
+        guard pcm.contains(where: { abs($0) > 1e-4 }) else { throw Failure.noAudio }
+
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("syncopate-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let wav = work.appendingPathComponent("in.wav")
+        try writeWAV16(pcm, rate: rate, to: wav)
+
+        // No --prompt: on music an initial prompt made whisper invent lines in the gaps; the dictionary fixes casing after.
+        var args = ["-m", modelURL(m).path, "-f", wav.path, "-l", "auto", "-ojf", "-of", work.appendingPathComponent("out").path,
+                    "-sns", "-pp", "-np"]
+        // VAD on a stem only: on a full mix Silero hears no voice at all (tested on real masters).
+        if clip.edit.vocalPath != nil { args += ["--vad", "-vm", modelsDir.appendingPathComponent(vadFile).path] }
+        // DTW word timing needs flash attention off, which on music sometimes decodes nothing; then retry without it.
+        for extra in [["-nfa", "-dtw", m.dtw], []] {
+            try Task.checkCancellation()
+            try await run(cli, args + extra, progress: progress)
+            let words = try Captions.words(fromWhisperJSON: Data(contentsOf: work.appendingPathComponent("out.json")))
+            // Anything whisper places past the clip is a repeat of an earlier line.
+            let inClip = words.filter { $0.start < duration }.map { CaptionWord(text: $0.text, start: $0.start, end: min($0.end, duration)) }
+            if !inClip.isEmpty { return Captions.applyDictionary(inClip, dictionary) }
+        }
+        return []
+    }
+
+    private static func writeWAV16(_ x: [Float], rate: Double, to url: URL) throws {
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+        let file = try AVAudioFile(forWriting: url, settings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+        ], commonFormat: .pcmFormatFloat32, interleaved: false)
+        let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(x.count))!
+        buf.frameLength = AVAudioFrameCount(x.count)
+        x.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: x.count) }
+        try file.write(from: buf)
+    }
+
+    /// Runs whisper-cli, reporting its `progress = N%` lines; cancelling the task kills the process.
+    private static func run(_ exe: URL, _ args: [String], progress: @escaping @Sendable (Double) -> Void) async throws {
+        let p = Process()
+        p.executableURL = exe
+        p.arguments = args
+        let err = Pipe()
+        p.standardError = err
+        p.standardOutput = FileHandle.nullDevice
+        let log = LockedLog()
+        err.fileHandleForReading.readabilityHandler = { h in
+            guard let s = String(data: h.availableData, encoding: .utf8), !s.isEmpty else { return }
+            log.append(s)
+            if let r = s.range(of: #"progress =\s*(\d+)%"#, options: .regularExpression),
+               let n = Double(s[r].filter(\.isNumber)) { progress(n / 100) }
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                p.terminationHandler = { p in
+                    err.fileHandleForReading.readabilityHandler = nil
+                    if p.terminationStatus == 0 { c.resume() } else {
+                        let tail = log.text.split(separator: "\n").suffix(2).joined(separator: " ")
+                        c.resume(throwing: Failure.whisper(tail.isEmpty ? "exit \(p.terminationStatus)" : tail))
+                    }
+                }
+                do { try p.run() } catch { p.terminationHandler = nil; c.resume(throwing: error) }
+            }
+        } onCancel: { p.terminate() }
+    }
+
+    private final class LockedLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var s = ""
+        func append(_ x: String) { lock.lock(); s += x; if s.count > 8000 { s = String(s.suffix(4000)) }; lock.unlock() }
+        var text: String { lock.lock(); defer { lock.unlock() }; return s }
+    }
+}

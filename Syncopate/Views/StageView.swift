@@ -115,6 +115,6 @@ struct StageView: View {
     }
 
     private func key(_ k: KeyEquivalent, _ mods: EventModifiers = [], action: @escaping () -> Void) -> some View {
-        Button("", action: action).keyboardShortcut(k, modifiers: mods).disabled(queue.selected == nil)
+        Button("", action: action).keyboardShortcut(k, modifiers: mods).disabled(queue.selected == nil || playback.typing)
     }
 }

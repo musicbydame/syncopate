@@ -21,7 +21,7 @@ struct InspectorView: View {
                 switch tab {
                 case .audio: audio
                 case .hook: note("Hook cards from keyframes, BPM and drop timing.")
-                case .captions: note("Word-level captions, transcribed on this Mac.")
+                case .captions: captions
                 case .fx: note("FX are opt-in. Nothing is applied until you add a pill.")
                 }
             }
@@ -64,6 +64,14 @@ struct InspectorView: View {
     @ViewBuilder private var audio: some View {
         if let clip = queue.selected {
             ScrollView { AudioInspectorView(clip: clip) }.scrollIndicators(.never)
+        } else {
+            note("Select a clip in the Drop Queue.")
+        }
+    }
+
+    @ViewBuilder private var captions: some View {
+        if let clip = queue.selected {
+            ScrollView { CaptionsInspectorView(clip: clip) }.scrollIndicators(.never)
         } else {
             note("Select a clip in the Drop Queue.")
         }

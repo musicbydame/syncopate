@@ -40,10 +40,14 @@ struct TimelineView: View {
                     lane { videoLane(width: width, x: x) }
                     lane { MasterLane(clip: clip, x: x) }
                     lane {
-                        Text("Hooks · Captions · FX")
-                            .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                            .padding(.leading, 8)
+                        if let lines = clip?.edit.captions, !lines.isEmpty {
+                            captionBlocks(lines, x: x)
+                        } else {
+                            Text("Hooks · Captions · FX")
+                                .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                                .padding(.leading, 8)
+                        }
                     }
                 }
                 .coordinateSpace(name: "timelineContent")
@@ -63,6 +67,23 @@ struct TimelineView: View {
             .padding(.leading, 8)
         }
         .editorPanel()
+    }
+
+    private func captionBlocks(_ lines: [CaptionLine], x: @escaping (Double) -> CGFloat) -> some View {
+        ZStack(alignment: .leading) {
+            ForEach(lines) { line in
+                let w = max(2, x(line.end) - x(line.start))
+                Text(line.text)
+                    .font(Theme.Fonts.body(10.5)).foregroundStyle(Theme.slate)
+                    .lineLimit(1).padding(.horizontal, 5)
+                    .frame(width: w, height: 22, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(Theme.accentTint))
+                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.accent.opacity(0.45)))
+                    .clipped()
+                    .offset(x: x(line.start))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     private func lane<C: View>(@ViewBuilder _ content: () -> C) -> some View {

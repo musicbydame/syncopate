@@ -111,7 +111,7 @@ Syncopate uses a "sunset editorial" look: deep obsidian and lavender surfaces, v
 | 1 | App shell, theme, Drop Queue, preview, timeline, Settings | ✅ Done |
 | 2 | Audio sync to master (cross-correlation), beat grid + drop, 9:16 preview with safe zones, producer shortcuts | ✅ Done |
 | 3 | Metal compositor and FX pills on the FX lane, loudness-normalized export (LUFS / true-peak) | Next |
-| 4 | On-device word-level captions via whisper, four caption presets | Planned |
+| 4 | On-device word-level captions via whisper (stem-aware), transcript editor, hand-added lines, 12 caption styles | ✅ Done in preview; burned in with the Phase 3 export |
 | 5 | Hook suggestions via `claude -p`, using keyframes, BPM, drop timing and your voice rules | Planned |
 
 ## Build it
@@ -119,7 +119,7 @@ Syncopate uses a "sunset editorial" look: deep obsidian and lavender surfaces, v
 Requirements: macOS 15+, Apple silicon, Xcode 16+, and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```sh
-brew install xcodegen
+brew install xcodegen whisper-cpp   # whisper-cpp for captions; models download on first Transcribe
 git clone <this repo> && cd <repo>
 xcodegen generate
 open Syncopate.xcodeproj   # or: xcodebuild -scheme Syncopate build

@@ -22,8 +22,8 @@ struct SettingsView: View {
     @AppStorage(Prefs.targetLUFS) private var targetLUFS = "-14"
     @AppStorage(Prefs.truePeak) private var truePeak = -1.0
     // Captions
-    @AppStorage(Prefs.whisperModel) private var whisperModel = "base.en"
-    @AppStorage(Prefs.captionPreset) private var captionPreset = "Minimal Editorial"
+    @AppStorage(Prefs.whisperModel) private var whisperModel = Transcriber.models[0].id
+    @AppStorage(Prefs.captionPreset) private var captionPreset = CaptionStyle.rise.rawValue
     @AppStorage(Prefs.dictionary) private var dictionary = Prefs.defaultDictionary
     // Hooks & AI
     @AppStorage(Prefs.hookEngine) private var hookEngine = "claude"
@@ -81,11 +81,11 @@ struct SettingsView: View {
 
     @ViewBuilder private var captions: some View {
         labeled("Whisper model") {
-            GlassSegmentBar(options: [("base.en", "Base"), ("small.en", "Small"), ("medium.en", "Medium")], selection: $whisperModel)
+            GlassSegmentBar(options: Transcriber.models.map { ($0.id, $0.title) }, selection: $whisperModel)
         }
         labeled("Default preset") {
             Picker("", selection: $captionPreset) {
-                ForEach(["Minimal Editorial", "Kinetic Word-Highlight", "Frosted Glass Pill", "Lyric Whisper"], id: \.self) { Text($0) }
+                ForEach(CaptionStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
             }
             .labelsHidden().frame(width: 220)
         }

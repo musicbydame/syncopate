@@ -1,0 +1,73 @@
+import Foundation
+import Testing
+
+private func w(_ t: String, _ s: Double, _ e: Double) -> CaptionWord { CaptionWord(text: t, start: s, end: e) }
+
+@Test func groupsOnPausePunctuationAndLength() {
+    let lines = Captions.group([
+        w("turn", 0, 0.3), w("it", 0.3, 0.5), w("up,", 0.5, 0.8),          // comma ends the phrase
+        w("I", 0.82, 0.88),                                                  // "I" is no phrase start
+        w("we", 0.9, 1.0), w("move", 1.0, 1.3),
+        w("tonight", 2.5, 3.0),                                            // 1.2 s pause
+        w("everybody", 3.0, 3.4), w("somebody", 3.4, 3.8), w("x", 3.8, 4), // > 18 chars
+    ])
+    #expect(lines.map(\.text) == ["turn it up,", "I we move", "tonight everybody", "somebody x"])
+    #expect(Captions.group([w("taste", 0, 0.2), w("it", 0.2, 0.4), w("Got", 0.4, 0.6)]).map(\.text) == ["taste it", "Got"])
+}
+
+@Test func retextKeepsTimingWhenWordCountMatches() {
+    let line = CaptionLine(words: [w("helo", 1, 1.4), w("wrld", 1.4, 2)])
+    let fixed = line.retexted("hello world")
+    #expect(fixed.words == [w("hello", 1, 1.4), w("world", 1.4, 2)])
+    let more = line.retexted("hello big world")
+    #expect(more.words.count == 3 && more.start == 1 && abs(more.end - 2) < 1e-9)
+    #expect(line.retexted("   ") == line)
+}
+
+@Test func retimeScalesWordsAndNormalizeStopsOverlap() {
+    let a = CaptionLine(words: [w("a", 0, 1), w("b", 1, 2)]).retimed(start: 10, end: 11)
+    #expect(a.words == [w("a", 10, 10.5), w("b", 10.5, 11)])
+    let b = Captions.manual("late line", at: 10.6)
+    let out = Captions.normalized([b, a])
+    #expect(out[0].start == 10 && abs(out[0].end - 10.6) < 1e-9 && out[1].start == 10.6)
+}
+
+@Test func displayUppercasesAndStripsPunctuation() {
+    #expect(Captions.display("don't,", uppercase: true) == "DON'T")
+    #expect(Captions.display("\"go!\"", uppercase: true) == "GO")
+    #expect(Captions.display("Go.", uppercase: false) == "Go.")
+    #expect(CaptionStyle.allCases.filter(\.uppercase).count * 10 >= CaptionStyle.allCases.count * 9)  // ≥ 90% caps
+}
+
+@Test func parsesWhisperTokensWithDTW() throws {
+    let json = """
+    {"transcription":[{"offsets":{"from":0,"to":4000},"tokens":[
+      {"text":"[_BEG_]","offsets":{"from":0,"to":0},"t_dtw":-1},
+      {"text":" Only","offsets":{"from":0,"to":500},"t_dtw":386},
+      {"text":" ab","offsets":{"from":500,"to":800},"t_dtw":430},
+      {"text":"leton","offsets":{"from":800,"to":900},"t_dtw":450},
+      {"text":",","offsets":{"from":900,"to":950},"t_dtw":455},
+      {"text":" -","offsets":{"from":950,"to":990},"t_dtw":-1},
+      {"text":" love","offsets":{"from":1000,"to":1500},"t_dtw":-1},
+      {"text":"[_TT_200]","offsets":{"from":4000,"to":4000},"t_dtw":-1}]}]}
+    """
+    let words = Captions.applyDictionary(try Captions.words(fromWhisperJSON: Data(json.utf8)), ["Ableton"])
+    #expect(words.map(\.text) == ["Only", "Ableton,", "love"])
+    #expect(words[0].start == 3.86 && words[1].start == 4.3 && words[0].end == 4.3)
+    #expect(words[2].start == 4.3)  // token time 1.0 s is earlier than the DTW word before it: kept monotonic
+    #expect(abs(words[2].end - 4.42) < 1e-9)  // min hold 0.12 s past the segment end
+}
+
+@Test func rebasesVADTokenTimesAndDropsHallucinations() throws {
+    // VAD output: the segment sits at 4.55 s on the real clock, its tokens on the speech-only clock from 0.
+    let json = """
+    {"transcription":[
+      {"offsets":{"from":0,"to":1000},"tokens":[{"text":" Gracias.","offsets":{"from":0,"to":900},"t_dtw":-1}]},
+      {"offsets":{"from":4550,"to":6000},"tokens":[
+        {"text":" Fire","offsets":{"from":0,"to":800},"t_dtw":26},
+        {"text":" burn","offsets":{"from":1120,"to":1600},"t_dtw":106}]}]}
+    """
+    let words = try Captions.words(fromWhisperJSON: Data(json.utf8))
+    #expect(words.map(\.text) == ["Fire", "burn"])
+    #expect(abs(words[0].start - 4.81) < 1e-9 && abs(words[1].start - 5.61) < 1e-9)
+}

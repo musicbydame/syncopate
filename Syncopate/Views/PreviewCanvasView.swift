@@ -11,6 +11,9 @@ struct PreviewCanvasView: View {
     var body: some View {
         ZStack {
             PlayerLayerView(player: playback.player)
+            if let e = playback.clip?.edit, !e.captions.isEmpty {
+                CaptionOverlay(lines: e.captions, style: e.captionStyle, position: e.captionPosition, size: e.captionSize, time: playback.time)
+            }
             SafeZoneOverlay(mode: zones)
         }
         .aspectRatio(9.0 / 16.0, contentMode: .fit)

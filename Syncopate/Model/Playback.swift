@@ -17,6 +17,8 @@ final class Playback {
     private(set) var looping = false
     private(set) var fxBypass = false  // read by the Phase 3 compositor
     private(set) var hud: String?
+    /// True while a caption line is being typed, so bare-key shortcuts (Space, L, B…) stay out of the way.
+    var typing = false
 
     @ObservationIgnored private var composition: AVComposition?
     @ObservationIgnored private var compositionKey: String?

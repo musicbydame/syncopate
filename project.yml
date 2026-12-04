@@ -53,6 +53,7 @@ targets:
       - Tests
       - Syncopate/Model/AudioSyncEngine.swift
       - Syncopate/Model/BeatGridAnalyzer.swift
+      - Syncopate/Model/Captions.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.musicbydame.syncopate.tests

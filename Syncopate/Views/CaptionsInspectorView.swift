@@ -1,0 +1,306 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Captions tab: transcribe, pick a style, place it, edit or add lines.
+struct CaptionsInspectorView: View {
+    @Environment(DropQueue.self) private var queue
+    @Environment(Playback.self) private var playback
+    @AppStorage(Prefs.whisperModel) private var modelID = Transcriber.models[0].id
+    @AppStorage(Prefs.dictionary) private var dictionary = Prefs.defaultDictionary
+    var clip: Clip
+
+    @State private var job: Task<Void, Never>?
+    @State private var jobLabel = ""
+    @State private var jobProgress = 0.0
+    @State private var error: String?
+    @State private var stemTargeted = false
+    @FocusState private var focused: CaptionLine.ID?
+
+    private var edit: ClipEdit { clip.edit }
+    private var model: Transcriber.Model { Transcriber.model(modelID) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            sourceCard
+            styleGroup
+            layoutGroup
+            linesGroup
+        }
+        .onChange(of: focused) { _, f in playback.typing = f != nil }
+        .onDisappear { playback.typing = false }
+    }
+
+    // MARK: Source + transcribe
+
+    private var sourceCard: some View {
+        let src = Transcriber.source(for: clip)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "captions.bubble").foregroundStyle(edit.captions.isEmpty ? Theme.muted : Theme.music)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(edit.vocalPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? src.label)
+                        .font(Theme.Fonts.medium(13.5)).foregroundStyle(Theme.slate)
+                        .lineLimit(1).truncationMode(.middle)
+                    Text("\(edit.vocalPath == nil ? "" : "Vocal stem · ")Whisper \(model.title) · on this Mac")
+                        .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 4)
+                MiniPillButton(title: job != nil ? "Cancel" : edit.captions.isEmpty ? "Transcribe" : "Redo",
+                               warning: job != nil) { job != nil ? cancel() : transcribe() }
+            }
+            if job != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    GlassBar(fraction: jobProgress, tone: .violet, height: 6)
+                    Text(jobLabel).font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
+                }
+                .transition(.opacity)
+            }
+            if let error {
+                Text(error).font(Theme.Fonts.body(12)).foregroundStyle(Theme.red)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            HStack {
+                Text(edit.vocalPath == nil ? "Drop an acapella for the cleanest lyrics" : "Transcribing the stem, not the mix")
+                    .font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
+                Spacer()
+                if edit.vocalPath != nil {
+                    MiniPillButton(title: "Remove") { queue.updateEdit(clip.id) { $0.vocalPath = nil } }
+                } else {
+                    MiniPillButton(title: "Stem…") { pickStem() }.disabled(!clip.isLinked)
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(stemTargeted ? Theme.accentTint : Theme.surface2))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .strokeBorder(stemTargeted ? Theme.accent : Theme.line, style: StrokeStyle(lineWidth: 1, dash: stemTargeted ? [4, 3] : [])))
+        .dropDestination(for: URL.self) { urls, _ in
+            guard clip.isLinked, let url = urls.first(where: { AudioSyncEngine.audioExtensions.contains($0.pathExtension.lowercased()) }) else { return false }
+            queue.updateEdit(clip.id) { $0.vocalPath = url.path }
+            return true
+        } isTargeted: { t in withAnimation(Theme.Motion.micro) { stemTargeted = t } }
+        .animation(Theme.Motion.short, value: job != nil)
+        .help(clip.isLinked ? "A vocal stem bounced from the same session lines up with the master." : "Link a master first: the stem is placed at the master's offset.")
+    }
+
+    private func transcribe() {
+        error = nil
+        let id = clip.id, clip = clip, m = model
+        let words = dictionary.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        job = Task {
+            defer { job = nil }
+            do {
+                if !Transcriber.hasModel(m) {
+                    jobLabel = "Downloading Whisper \(m.title) (\(m.size), once)"
+                    jobProgress = 0
+                    try await Transcriber.download(m) { p in Task { @MainActor in jobProgress = p } }
+                }
+                jobLabel = "Listening to \(Transcriber.source(for: clip).label.lowercased())…"
+                jobProgress = 0
+                let result = try await Transcriber.transcribe(clip, model: m, dictionary: words) { p in
+                    Task { @MainActor in jobProgress = p }
+                }
+                guard !Task.isCancelled else { return }
+                let lines = Captions.group(result)
+                withAnimation(Theme.Motion.enter) { queue.updateEdit(id) { $0.captions = lines } }
+                if lines.isEmpty { error = "No vocals found. Add lines by hand below." }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    private func cancel() { job?.cancel(); job = nil }
+
+    private func pickStem() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio]
+        panel.prompt = "Use Stem"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        queue.updateEdit(clip.id) { $0.vocalPath = url.path }
+    }
+
+    // MARK: Style
+
+    private var styleGroup: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                label("Style")
+                Spacer()
+                Text(edit.captionStyle.blurb).font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
+                    .lineLimit(1).truncationMode(.tail)
+                    .contentTransition(.opacity)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(CaptionStyle.allCases, id: \.self) { st in
+                    StyleTile(style: st, selected: edit.captionStyle == st) {
+                        withAnimation(Theme.Motion.short) { queue.updateEdit(clip.id) { $0.captionStyle = st } }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Layout
+
+    private var layoutGroup: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                label("Position")
+                Spacer()
+                GlassSegmentBar(options: CaptionPosition.allCases.map { ($0, $0.title) }, selection: Binding(
+                    get: { edit.captionPosition }, set: { v in queue.updateEdit(clip.id) { $0.captionPosition = v } }))
+            }
+            HStack(spacing: 10) {
+                label("Size")
+                Slider(value: Binding(get: { edit.captionSize }, set: { v in queue.updateEdit(clip.id, persist: false) { $0.captionSize = v } }),
+                       in: 0.7...1.3) { editing in if !editing { queue.updateEdit(clip.id) { _ in } } }
+                    .tint(Theme.accent)
+                Text("\(Int((edit.captionSize * 100).rounded()))%")
+                    .font(Theme.Fonts.mono(12.5)).foregroundStyle(Theme.muted).frame(width: 40, alignment: .trailing)
+            }
+        }
+    }
+
+    // MARK: Lines
+
+    private var linesGroup: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                label(edit.captions.isEmpty ? "Lines" : "Lines · \(edit.captions.count)")
+                Spacer()
+                MiniPillButton(title: "Add at playhead") { addLine() }
+            }
+            if edit.captions.isEmpty {
+                Text("Transcribe, or add lines by hand for vocals the platforms don't pick up.")
+                    .font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(edit.captions) { line in lineRow(line) }
+        }
+        .animation(Theme.Motion.short, value: edit.captions.map(\.id))
+    }
+
+    private func lineRow(_ line: CaptionLine) -> some View {
+        let live = playback.time >= line.start && playback.time < line.end
+        let open = focused == line.id
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button { playback.seek(line.start) } label: {
+                    Text(String(format: "%.2f", line.start)).font(Theme.Fonts.mono(11.5, weight: .medium))
+                        .foregroundStyle(live ? Theme.accent : Theme.muted).frame(width: 40, alignment: .leading)
+                }
+                .buttonStyle(.plain).help("Jump to this line")
+                LineField(line: line, focused: $focused) { replace($0) }
+                Button { remove(line) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
+                    .buttonStyle(.plain).foregroundStyle(Theme.faint).help("Delete line")
+            }
+            if open {
+                HStack(spacing: 6) {
+                    MiniPillButton(title: "Start here") { replace(line.retimed(start: playback.time, end: max(playback.time + 0.1, line.end))) }
+                    MiniPillButton(title: "End here") { replace(line.retimed(start: line.start, end: playback.time)) }
+                        .disabled(playback.time <= line.start)
+                    Spacer()
+                    Text(String(format: "%.2fs", line.end - line.start)).font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.faint)
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(live || open ? Theme.surface2 : .clear))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(open ? Theme.line2 : Theme.line.opacity(live ? 1 : 0)))
+        .animation(Theme.Motion.micro, value: live)
+        .animation(Theme.Motion.short, value: open)
+    }
+
+    private func replace(_ line: CaptionLine) {
+        queue.updateEdit(clip.id) { e in
+            guard let i = e.captions.firstIndex(where: { $0.id == line.id }) else { return }
+            e.captions[i] = line
+            e.captions = Captions.normalized(e.captions)
+        }
+    }
+
+    private func remove(_ line: CaptionLine) {
+        queue.updateEdit(clip.id) { $0.captions.removeAll { $0.id == line.id } }
+    }
+
+    private func addLine() {
+        let line = Captions.manual("NEW LINE", at: playback.time)
+        queue.updateEdit(clip.id) { $0.captions = Captions.normalized($0.captions + [line]) }
+        focused = line.id
+    }
+
+    private func label(_ s: String) -> some View {
+        Text(s).font(Theme.Fonts.body(13)).foregroundStyle(Theme.muted)
+    }
+}
+
+/// A style swatch that plays its own animation on a sample line while hovered or selected.
+private struct StyleTile: View {
+    var style: CaptionStyle
+    var selected: Bool
+    var action: () -> Void
+    @State private var hovering = false
+
+    private static let sample = CaptionLine(words: [
+        CaptionWord(text: "Lights", start: 0.15, end: 0.55),
+        CaptionWord(text: "down", start: 0.55, end: 0.95),
+        CaptionWord(text: "low", start: 0.95, end: 1.6),
+    ])
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                ZStack {
+                    Color.black
+                    if hovering || selected {
+                        SwiftUI.TimelineView(.animation) { ctx in
+                            let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6)
+                            preview(t)
+                        }
+                    } else {
+                        preview(1.5)  // resting frame: the whole line on screen
+                    }
+                }
+                .frame(height: 46)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(selected ? Theme.accent : Theme.line, lineWidth: selected ? 1.5 : 1))
+                Text(style.title).font(Theme.Fonts.body(11.5)).foregroundStyle(selected ? Theme.slate : Theme.muted)
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { h in withAnimation(Theme.Motion.micro) { hovering = h } }
+        .help(style.blurb)
+    }
+
+    private func preview(_ t: Double) -> some View {
+        // The tile is a 9:16 crop window: render at a phone-ish width and centre the caption band.
+        CaptionOverlay(lines: [Self.sample], style: style, position: .middle, size: 0.95, time: t)
+            .frame(width: 260, height: 462)
+            .scaleEffect(0.36)
+            .frame(height: 46)
+    }
+}
+
+/// Keeps its own draft so spaces typed between words survive; the line updates live from the draft.
+private struct LineField: View {
+    var line: CaptionLine
+    var focused: FocusState<CaptionLine.ID?>.Binding
+    var commit: (CaptionLine) -> Void
+    @State private var draft = ""
+
+    var body: some View {
+        TextField("", text: $draft)
+            .textFieldStyle(.plain)
+            .font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+            .focused(focused, equals: line.id)
+            .onSubmit { focused.wrappedValue = nil }
+            .onAppear { draft = line.text }
+            .onChange(of: draft) { _, v in if v != line.text { commit(line.retexted(v)) } }
+            .onChange(of: line.text) { _, v in if focused.wrappedValue != line.id { draft = v } }
+    }
+}

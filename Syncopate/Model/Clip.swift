@@ -51,6 +51,25 @@ struct ClipEdit: Codable, Sendable, Hashable {
     var blend = UserDefaults.standard.object(forKey: Prefs.studioBlend) as? Double ?? 0
     var loudness = UserDefaults.standard.string(forKey: Prefs.targetLUFS) ?? "-14"
     var truePeak = UserDefaults.standard.object(forKey: Prefs.truePeak) as? Double ?? -1.0
+    var captions: [CaptionLine] = []
+    var captionStyle = CaptionStyle(rawValue: UserDefaults.standard.string(forKey: Prefs.captionPreset) ?? "") ?? .rise
+    var captionPosition = CaptionPosition.lower
+    var captionSize = 1.0
+    /// Optional acapella/vocal stem, aligned like the master; transcribed instead of the full mix.
+    var vocalPath: String?
+
+    init() {}
+
+    /// Field by field so caches written before a field existed still load (and keep their edits).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func v<T: Decodable>(_ k: CodingKeys, _ d: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? d }
+        nudge = v(.nudge, nudge); trimIn = v(.trimIn, trimIn); trimOut = v(.trimOut, trimOut)
+        blend = v(.blend, blend); loudness = v(.loudness, loudness); truePeak = v(.truePeak, truePeak)
+        captions = v(.captions, captions); captionStyle = v(.captionStyle, captionStyle)
+        captionPosition = v(.captionPosition, captionPosition); captionSize = v(.captionSize, captionSize)
+        vocalPath = v(.vocalPath, vocalPath)
+    }
 }
 
 enum Timecode {

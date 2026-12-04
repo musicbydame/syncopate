@@ -1,0 +1,222 @@
+import SwiftUI
+
+/// Draws the caption line at `time` in the 9:16 frame. Every style is a pure function of time (no
+/// SwiftUI implicit animation), so scrubbing, looping and a frame-by-frame export all see the same frame.
+/// Motion rules: transform, opacity and blur only; ease-out curves that never pass their mark (no
+/// bounce); entries 120–600 ms, exits a quick 120 ms fade.
+struct CaptionOverlay: View {
+    var lines: [CaptionLine]
+    var style: CaptionStyle
+    var position: CaptionPosition = .lower
+    var size: Double = 1
+    var time: Double
+
+    var body: some View {
+        GeometryReader { g in
+            let s = g.size.width / 1080 * size
+            if let (line, exit) = active() {
+                CaptionLineView(line: line, style: style, t: time, s: s)
+                    .frame(width: g.size.width * 0.84, alignment: style == .stack ? .leading : .center)
+                    .opacity(exit)
+                    .compositingGroup()
+                    .shadow(color: .black.opacity(0.35), radius: 14 * s, y: 2 * s)
+                    .position(x: g.size.width / 2, y: g.size.width / 1080 * position.y)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// The line on screen and its exit opacity. A line holds 0.6 s past its last word unless the next one starts.
+    private func active() -> (CaptionLine, Double)? {
+        guard let i = lines.lastIndex(where: { $0.start <= time }) else { return nil }
+        let next = i + 1 < lines.count ? lines[i + 1].start : .infinity
+        let until = min(next, lines[i].end + 0.6)
+        guard time < until else { return nil }
+        return (lines[i], until == next ? 1 : min(1, (until - time) / 0.12))
+    }
+}
+
+// MARK: Curves
+
+private func clamp(_ x: Double) -> Double { min(max(x, 0), 1) }
+/// ≈ cubic-bezier(.22, 1, .36, 1): fast start, long settle, never overshoots.
+private func easeOut(_ x: Double) -> Double { 1 - pow(1 - clamp(x), 4) }
+private func progress(_ t: Double, from start: Double, over d: Double) -> Double { clamp((t - start) / d) }
+
+private struct CaptionLineView: View {
+    var line: CaptionLine
+    var style: CaptionStyle
+    var t: Double
+    var s: CGFloat
+
+    private var words: [(text: String, w: CaptionWord)] {
+        line.words.map { (Captions.display($0.text, uppercase: style.uppercase), $0) }
+    }
+    /// Index of the word being sung (the last one that has started).
+    private var current: Int { max(0, line.words.lastIndex { $0.start <= t } ?? 0) }
+
+    // Three faces: a heavy condensed grotesk for impact, the house grotesk for editorial, mono for Type.
+    private func heavy(_ px: CGFloat) -> Font { .system(size: px * s, weight: .heavy).width(.condensed) }
+    private func house(_ px: CGFloat) -> Font { Theme.Fonts.medium(px * s) }
+
+    var body: some View {
+        switch style {
+        case .rise: rise
+        case .light: light
+        case .punch: punch
+        case .wipe: wipe
+        case .cut: cut
+        case .focus: focus
+        case .track: track
+        case .slide: slide
+        case .marker: marker
+        case .stack: stack
+        case .type: type
+        case .editorial: editorial
+        }
+    }
+
+    private func row<C: View>(spacing: CGFloat = 0.26, size px: CGFloat, @ViewBuilder _ item: @escaping (Int) -> C) -> some View {
+        HStack(spacing: spacing * px * s) { ForEach(words.indices, id: \.self, content: item) }
+            .lineLimit(1).fixedSize()
+    }
+
+    // Each word rises out of its own mask, 520 ms, the moment it is sung.
+    private var rise: some View {
+        row(size: 92) { i in
+            let e = easeOut(progress(t, from: words[i].w.start, over: 0.52))
+            Text(words[i].text).font(house(92)).tracking(0.01 * 92 * s)
+                .foregroundStyle(.white)
+                .offset(y: (1 - e) * 112 * s)
+                .padding(.vertical, 10 * s)
+                .clipped()
+        }
+    }
+
+    // Whole line in 42% white; each word lights to full white over 140 ms.
+    private var light: some View {
+        words.indices.reduce(Text("")) { acc, i in
+            let p = progress(t, from: words[i].w.start, over: 0.14)
+            return acc + Text((i > 0 ? " " : "") + words[i].text).foregroundColor(.white.opacity(0.42 + 0.58 * p))
+        }
+        .font(heavy(96)).tracking(0.01 * 96 * s)
+        .multilineTextAlignment(.center)
+        .opacity(easeOut(progress(t, from: line.start, over: 0.18)))
+    }
+
+    // One word at a time, settling from 108% scale in 160 ms (no overshoot).
+    private var punch: some View {
+        let w = words[current]
+        let e = easeOut(progress(t, from: w.w.start, over: 0.16))
+        return Text(w.text).font(heavy(150)).foregroundStyle(.white)
+            .lineLimit(1).minimumScaleFactor(0.5)
+            .scaleEffect(1.08 - 0.08 * e)
+            .opacity(clamp((t - w.w.start) / 0.06))
+    }
+
+    // A feathered edge wipes the line left to right, travelling through each word as it is sung.
+    private var wipe: some View {
+        let chars = words.map { Double($0.text.count + 1) }
+        let total = chars.reduce(0, +)
+        let done = words.indices.reduce(0.0) { acc, i in
+            let w = words[i].w
+            return acc + chars[i] * clamp((t - w.start) / max(0.12, min(w.end - w.start, 0.5)))
+        }
+        let frac = done / total
+        return Text(words.map(\.text).joined(separator: " ")).font(heavy(96)).tracking(0.01 * 96 * s)
+            .foregroundStyle(.white).lineLimit(1).fixedSize()
+            .mask {
+                // The soft edge runs 14% past the end so the last letters land fully opaque.
+                let f = 0.14, edge = frac * (1 + f)
+                LinearGradient(stops: [.init(color: .black, location: min(1, max(0, edge - f))),
+                                       .init(color: .clear, location: min(1, max(0.0001, edge)))],
+                               startPoint: .leading, endPoint: .trailing)
+            }
+    }
+
+    // One word at a time on hard cuts. Wide tracking, the house face, nothing eased.
+    private var cut: some View {
+        Text(words[current].text).font(house(104)).tracking(0.08 * 104 * s)
+            .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
+    }
+
+    // Words pull out of a 14 px blur over 340 ms.
+    private var focus: some View {
+        row(size: 92) { i in
+            let e = easeOut(progress(t, from: words[i].w.start, over: 0.34))
+            Text(words[i].text).font(house(92)).foregroundStyle(.white)
+                .blur(radius: (1 - e) * 14 * s)
+                .opacity(e)
+        }
+    }
+
+    // The line arrives whole, letter spacing closing from 0.4 em to 0.02 em over 700 ms.
+    private var track: some View {
+        let e = easeOut(progress(t, from: line.start, over: 0.7))
+        return Text(words.map(\.text).joined(separator: " ")).font(heavy(92))
+            .tracking((0.02 + 0.38 * (1 - e)) * 92 * s)
+            .foregroundStyle(.white).multilineTextAlignment(.center)
+            .opacity(easeOut(progress(t, from: line.start, over: 0.3)))
+    }
+
+    // Words slide 0.35 em in from the right as they are sung, 300 ms.
+    private var slide: some View {
+        row(size: 92) { i in
+            let e = easeOut(progress(t, from: words[i].w.start, over: 0.3))
+            Text(words[i].text).font(heavy(92)).foregroundStyle(.white)
+                .offset(x: (1 - e) * 0.35 * 92 * s)
+                .opacity(e)
+        }
+    }
+
+    // The sung word sits on a white block (ink text); the block fades across in 90 ms.
+    private var marker: some View {
+        row(spacing: 0.12, size: 84) { i in
+            let on = i == current && t < line.end + 0.05
+            let p = on ? progress(t, from: words[i].w.start, over: 0.09) : 0
+            Text(words[i].text).font(house(84)).tracking(0.01 * 84 * s)
+                .foregroundStyle(Color(white: 1 - p * 0.94))
+                .padding(.horizontal, 14 * s).padding(.vertical, 4 * s)
+                .background(RoundedRectangle(cornerRadius: 6 * s, style: .continuous).fill(.white.opacity(p)))
+        }
+        .opacity(easeOut(progress(t, from: line.start, over: 0.16)))
+    }
+
+    // Words build up the left edge, one per row, each rising 0.2 em into place.
+    private var stack: some View {
+        VStack(alignment: .leading, spacing: -0.12 * 120 * s) {
+            ForEach(words.indices, id: \.self) { i in
+                let e = easeOut(progress(t, from: words[i].w.start, over: 0.26))
+                Text(words[i].text).font(heavy(120)).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                    .offset(y: (1 - e) * 0.2 * 120 * s)
+                    .opacity(e)
+            }
+        }
+    }
+
+    // Monospaced letters typed at 30 per second from each word's start; a block cursor while typing.
+    private var type: some View {
+        var out = ""
+        var typing = false
+        for (i, w) in words.enumerated() where t >= w.w.start {
+            let n = min(w.text.count, Int((t - w.w.start) * 30) + 1)
+            out += (i > 0 ? " " : "") + w.text.prefix(n)
+            typing = n < w.text.count || i == current && t < line.end
+        }
+        return HStack(spacing: 4 * s) {
+            Text(out).font(.system(size: 72 * s, weight: .semibold, design: .monospaced)).foregroundStyle(.white)
+            Rectangle().fill(.white).frame(width: 0.55 * 72 * s, height: 0.8 * 72 * s).opacity(typing ? 1 : 0)
+        }
+        .lineLimit(1).fixedSize()
+    }
+
+    // The one sentence-case style: house face, line fades up 10 px over 450 ms, punctuation kept.
+    private var editorial: some View {
+        let e = easeOut(progress(t, from: line.start, over: 0.45))
+        return Text(words.map(\.text).joined(separator: " ")).font(Theme.Fonts.body(80 * s))
+            .foregroundStyle(.white).multilineTextAlignment(.center)
+            .offset(y: (1 - e) * 10 * s)
+            .opacity(e)
+    }
+}
