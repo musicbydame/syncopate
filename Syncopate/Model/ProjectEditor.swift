@@ -181,6 +181,55 @@ final class ProjectEditor {
         clipboard = picked
     }
 
+    func cutSelected() {
+        copySelected()
+        deleteSelected()
+    }
+
+    /// Removes selected clips and closes the gap on each affected track by shifting later clips left.
+    func rippleDeleteSelected() {
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        change { p in
+            let removed = p.clips.filter { ids.contains($0.id) }
+            p.clips.removeAll { ids.contains($0.id) }
+            // Group removed spans by track and pull later clips on that track left.
+            let byTrack = Dictionary(grouping: removed, by: \.track)
+            for (track, list) in byTrack {
+                for r in list.sorted(by: { $0.start > $1.start }) {
+                    for i in p.clips.indices where p.clips[i].track == track && p.clips[i].start >= r.end - 1e-6 {
+                        p.clips[i].start = max(0, p.clips[i].start - r.length)
+                    }
+                }
+            }
+        }
+        selection = []
+    }
+
+    func toggleMuteSelected() {
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        let anyAudible = selectedClips.contains { $0.volume > 0.001 }
+        change { p in
+            for i in p.clips.indices where ids.contains(p.clips[i].id) {
+                p.clips[i].volume = anyAudible ? 0 : 1
+            }
+        }
+    }
+
+    func resetSelected() {
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        change { p in
+            for i in p.clips.indices where ids.contains(p.clips[i].id) {
+                p.clips[i].volume = 1
+                p.clips[i].fill = p.clips[i].track == 0
+                p.clips[i].scale = 0.38
+                if !p.clips[i].fill { (p.clips[i].x, p.clips[i].y) = p.clips[i].corner(1, 1, canvas: p.canvas) }
+            }
+        }
+    }
+
     func paste() {
         guard !clipboard.isEmpty else { return }
         let anchor = clipboard.map(\.start).min() ?? 0

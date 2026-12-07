@@ -21,8 +21,10 @@ struct EditorWindowView: View {
         ZStack {
             key(.space) { editor.toggle() }
             key(.delete) { editor.deleteSelected() }
+            key(.delete, .shift) { editor.rippleDeleteSelected() }
             key(.escape) { editor.selection = [] }
             key("k", .command) { editor.splitAtPlayhead() }
+            key("x", .command) { editor.cutSelected() }
             key("c", .command) { editor.copySelected() }
             key("v", .command) { editor.paste() }
             key("d", .command) { editor.duplicateSelected() }
@@ -94,6 +96,12 @@ private struct MediaBin: View {
                         .contentShape(Rectangle())
                         .draggable(clip.url)
                         .onTapGesture(count: 2) { editor.add([clip.url]) }
+                        .contextMenu {
+                            Button("Add to V1 (Main)") { editor.add([clip.url], track: 0) }
+                            Button("Add to V2 (Overlay)") { editor.add([clip.url], track: 1) }
+                            Divider()
+                            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([clip.url]) }
+                        }
                     }
                 }
                 .padding(.horizontal, 12).padding(.bottom, 12)
@@ -656,6 +664,14 @@ private struct EditorTimeline: View {
                 editor.add(urls, track: t, at: Double(loc.x / zoom))
                 return true
             }
+            .contextMenu {
+                if editor.canPaste { Button("Paste at Playhead") { editor.paste() } }
+                Button("Import Media…") { editor.importFiles() }
+                if !editor.project.clips.isEmpty {
+                    Divider()
+                    Button("Select All Clips") { editor.selectAll() }
+                }
+            }
     }
 }
 
@@ -757,15 +773,22 @@ private struct ClipBlock: View {
             editor.select(clip.id, toggle: flags.contains(.command) || flags.contains(.shift))
         }
         .contextMenu {
+            Button("Cut") { ensureSelected(); editor.cutSelected() }
             Button("Copy") { ensureSelected(); editor.copySelected() }
+            Button("Paste at Playhead") { editor.paste() }.disabled(!editor.canPaste)
             Button("Duplicate") { ensureSelected(); editor.duplicateSelected() }
             Divider()
             Button("Split at Playhead") { ensureSelected(); editor.splitAtPlayhead() }
+            Button("Ripple Delete", role: .destructive) { ensureSelected(); editor.rippleDeleteSelected() }
+            Button("Delete", role: .destructive) { ensureSelected(); editor.deleteSelected() }
+            Divider()
+            Button(clip.volume > 0.001 ? "Mute Audio" : "Unmute Audio") { ensureSelected(); editor.toggleMuteSelected() }
             if clip.hasVideo {
                 Button(clip.fill ? "Picture in Picture" : "Fill Frame") { editor.update(clip.id) { $0.fill.toggle() } }
             }
+            Button("Reset Transform & Volume") { ensureSelected(); editor.resetSelected() }
             Divider()
-            Button("Delete", role: .destructive) { ensureSelected(); editor.deleteSelected() }
+            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: clip.path)]) }
         }
         .help("\(clip.name) (\(Timecode.short(clip.length)))")
     }

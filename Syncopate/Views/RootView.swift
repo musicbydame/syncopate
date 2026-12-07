@@ -20,7 +20,7 @@ struct RootView: View {
             if mode == .sync {
                 HStack(spacing: 8) {
                     if railOpen {
-                        QueueRail()
+                        QueueRail(openInEditor: openInEditor)
                             .frame(width: 300)
                             .transition(.move(edge: .leading).combined(with: .opacity))
                     }
@@ -28,7 +28,7 @@ struct RootView: View {
                     InspectorView()
                         .frame(width: 340)
                 }
-                TimelineView(clip: queue.selected)
+                TimelineView(clip: queue.selected, openInEditor: openInEditor)
                     .frame(height: 260)
             } else {
                 EditorWindowView()
@@ -57,6 +57,11 @@ struct RootView: View {
         .onChange(of: mode) { _, m in
             if m == .editor { playback.player.pause() } else { editor.player.pause() }
         }
+    }
+
+    private func openInEditor(_ clip: Clip) {
+        editor.add([clip.url])
+        withAnimation(Theme.Motion.short) { mode = .editor }
     }
 }
 

@@ -217,6 +217,58 @@ final class DropQueue {
         if persist, let a = clips[i].analysis { ClipPipeline.save(.init(analysis: a, edit: clips[i].edit), for: id) }
     }
 
+    func copyToPasteboard(_ id: Clip.ID) {
+        guard let clip = clips.first(where: { $0.id == id }) else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects([clip.url as NSURL])
+    }
+
+    /// Duplicates a clip inside the Drop Folder (APFS clone) and selects the copy.
+    func duplicate(_ id: Clip.ID) {
+        guard let folder, let clip = clips.first(where: { $0.id == id }) else { return }
+        let src = clip.url
+        Task {
+            let dest: URL? = await Task.detached {
+                let fm = FileManager.default
+                let base = src.deletingPathExtension().lastPathComponent, ext = src.pathExtension
+                var n = 2
+                var out = folder.appendingPathComponent("\(base) copy.\(ext)")
+                while fm.fileExists(atPath: out.path) {
+                    out = folder.appendingPathComponent("\(base) copy \(n).\(ext)")
+                    n += 1
+                }
+                try? fm.copyItem(at: src, to: out)
+                return fm.fileExists(atPath: out.path) ? out.standardizedFileURL : nil
+            }.value
+            if let dest {
+                pendingSelect = dest
+                scan()
+            }
+        }
+    }
+
+    func resetEdit(_ id: Clip.ID) {
+        updateEdit(id) { $0 = ClipEdit() }
+    }
+
+    func pickMaster(for id: Clip.ID) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio]
+        panel.directoryURL = URL(fileURLWithPath: UserDefaults.standard.string(forKey: Prefs.mastersFolder) ?? Prefs.defaultMastersFolder)
+        if panel.runModal() == .OK, let url = panel.url { link(master: url, to: id) }
+    }
+
+    /// Moves a clip in the Drop Folder to Finder Trash (reversible) and removes it from the queue.
+    func trash(_ id: Clip.ID) {
+        guard let clip = clips.first(where: { $0.id == id }) else { return }
+        try? FileManager.default.trashItem(at: clip.url, resultingItemURL: nil)
+        withAnimation(Theme.Motion.short) {
+            clips.removeAll { $0.id == id }
+            if selection == id { selection = clips.first?.id }
+        }
+    }
+
     nonisolated static func probe(_ url: URL) async throws -> (duration: Double, size: CGSize, fps: Double, thumb: URL) {
         let asset = AVURLAsset(url: url)
         let (duration, tracks) = try await asset.load(.duration, .tracks)

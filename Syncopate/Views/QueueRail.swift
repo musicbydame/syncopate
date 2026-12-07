@@ -3,6 +3,7 @@ import SwiftUI
 /// Left zone: the Drop Queue as a 2-column media grid with status pills.
 struct QueueRail: View {
     @Environment(DropQueue.self) private var queue
+    var openInEditor: (Clip) -> Void = { _ in }
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
@@ -44,6 +45,18 @@ struct QueueRail: View {
                         ForEach(queue.clips) { clip in
                             MediaTile(clip: clip, selected: queue.selection == clip.id)
                                 .onTapGesture { withAnimation(Theme.Motion.short) { queue.selection = clip.id } }
+                                .contextMenu {
+                                    Button("Open in Editor") { openInEditor(clip) }
+                                    Divider()
+                                    Button("Copy") { queue.copyToPasteboard(clip.id) }
+                                    Button("Duplicate") { queue.duplicate(clip.id) }
+                                    Button("Link Master Audio…") { queue.pickMaster(for: clip.id) }
+                                    Divider()
+                                    Button("Reset All Edits") { queue.resetEdit(clip.id) }
+                                    Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([clip.url]) }
+                                    Divider()
+                                    Button("Move to Trash", role: .destructive) { queue.trash(clip.id) }
+                                }
                         }
                     }
                     .padding(.horizontal, 14)

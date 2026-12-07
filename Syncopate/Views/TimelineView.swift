@@ -7,6 +7,7 @@ struct TimelineView: View {
     @Environment(Playback.self) private var playback
     @AppStorage(Prefs.hapticSnap) private var haptics = true
     var clip: Clip?
+    var openInEditor: (Clip) -> Void = { _ in }
 
     @State private var lastSnap: Double?
     @State private var editingCaption: CaptionLine.ID?
@@ -144,6 +145,27 @@ struct TimelineView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .padding(.vertical, 6)
+                .contextMenu {
+                    Button("Set In Point at Playhead") {
+                        let t = min(playback.time, clip.trimOut - 0.5)
+                        queue.updateEdit(clip.id) { $0.trimIn = max(0, t) }
+                    }
+                    Button("Set Out Point at Playhead") {
+                        let t = max(playback.time, clip.edit.trimIn + 0.5)
+                        queue.updateEdit(clip.id) { $0.trimOut = min(duration, t) }
+                    }
+                    Button("Reset Trim") { queue.updateEdit(clip.id) { $0.trimIn = 0; $0.trimOut = nil } }
+                    Divider()
+                    Button("Open in Editor (Split & Cut)") { openInEditor(clip) }
+                    Button("Copy") { queue.copyToPasteboard(clip.id) }
+                    Button("Duplicate") { queue.duplicate(clip.id) }
+                    Button("Link Master Audio…") { queue.pickMaster(for: clip.id) }
+                    Divider()
+                    Button("Reset All Edits") { queue.resetEdit(clip.id) }
+                    Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([clip.url]) }
+                    Divider()
+                    Button("Move to Trash", role: .destructive) { queue.trash(clip.id) }
+                }
             }
         } else {
             Color.clear
