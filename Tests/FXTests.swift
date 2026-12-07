@@ -51,4 +51,12 @@ private func avg(_ img: CIImage) -> [Float] {
         #expect(rendered.extent == frame)
     }
     #expect(avg(FX.render(img, t: 1.0, fx: [.vignette], timing: timing))[0] < avg(img)[0])
+
+    // Timed FXClip applies only inside [start, end) and round-trips drag payloads.
+    let clipFX = [FXClip(fx: .blackFlash, start: 2.0, end: 3.5, intensity: 1.0, speed: 1.0)]
+    let openTiming = FX.Timing(beats: [0, 1, 2, 3, 4], drop: nil, fromDrop: false)
+    #expect(avg(FX.render(img, t: 1.01, clips: clipFX, timing: openTiming))[2] > 0.4)   // outside span: untouched
+    #expect(avg(FX.render(img, t: 2.01, clips: clipFX, timing: openTiming))[2] < 0.01)  // inside span: black flash hits
+    #expect(FX.fromDragPayload(FX.shake.dragPayload) == .shake)
+    #expect(FX.stockPreviewImage.extent.width == 240)
 }

@@ -13,7 +13,7 @@ struct TimelineView: View {
     @State private var editingCaption: CaptionLine.ID?
     private let headerWidth: CGFloat = 132
     private let rulerHeight: CGFloat = 44
-    private let lanes: [(id: String, name: String)] = [("V1", "Video"), ("A1", "Master"), ("T1", "Captions")]
+    private let lanes: [(id: String, name: String)] = [("V1", "Video"), ("A1", "Master"), ("T1", "Captions"), ("FX", "Effects")]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -60,6 +60,28 @@ struct TimelineView: View {
                                 .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                                 .padding(.leading, 8)
+                        }
+                    }
+                    lane {
+                        ZStack(alignment: .leading) {
+                            if let clip, !clip.edit.fxClips.isEmpty {
+                                ForEach(clip.edit.fxClips) { item in
+                                    SyncFXBlock(clip: clip, item: item, x: x, width: width, duration: duration)
+                                }
+                            } else {
+                                Text("Drag an FX from the FX tab onto here (or onto the video) and resize its edges")
+                                    .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                                    .padding(.leading, 8)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .dropDestination(for: String.self) { items, loc in
+                            guard let clip, duration > 0, let raw = items.first, let fx = FX.fromDragPayload(raw) else { return false }
+                            let at = Double(min(max(loc.x / max(width, 1), 0), 1)) * duration
+                            queue.addFXClip(fx, to: clip.id, at: at)
+                            return true
                         }
                     }
                 }
@@ -145,6 +167,12 @@ struct TimelineView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .padding(.vertical, 6)
+                .dropDestination(for: String.self) { items, loc in
+                    guard duration > 0, let raw = items.first, let fx = FX.fromDragPayload(raw) else { return false }
+                    let at = Double(min(max(loc.x / max(width, 1), 0), 1)) * duration
+                    queue.addFXClip(fx, to: clip.id, at: at)
+                    return true
+                }
                 .contextMenu {
                     Button("Set In Point at Playhead") {
                         let t = min(playback.time, clip.trimOut - 0.5)
@@ -297,6 +325,97 @@ private struct CaptionBlock: View {
             guard let i = e.captions.firstIndex(where: { $0.id == l.id }) else { return }
             e.captions[i] = l
             if persist { e.captions = Captions.normalized(e.captions) }
+        }
+    }
+}
+
+/// One timed FX span on the Sync timeline: drag body to move, drag edges to resize how long it applies.
+private struct SyncFXBlock: View {
+    @Environment(DropQueue.self) private var queue
+    @Environment(Playback.self) private var playback
+    var clip: Clip
+    var item: FXClip
+    var x: (Double) -> CGFloat
+    var width: CGFloat
+    var duration: Double
+    @State private var origin: FXClip?
+
+    private enum Part { case left, body, right }
+
+    var body: some View {
+        let w = max(20, x(item.end) - x(item.start))
+        let live = playback.time >= item.start && playback.time < item.end
+        HStack(spacing: 0) {
+            edge(.left)
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles").font(.system(size: 9))
+                Text(item.fx.title).font(Theme.Fonts.medium(10.5)).lineLimit(1)
+            }
+            .foregroundStyle(Theme.slate)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .highPriorityGesture(drag(.body))
+            .onTapGesture { playback.seek(item.start) }
+            .onHover { $0 ? NSCursor.openHand.push() : NSCursor.pop() }
+            edge(.right)
+        }
+        .frame(width: w, height: 22)
+        .background(RoundedRectangle(cornerRadius: 3).fill(Theme.amber.opacity(live ? 0.5 : 0.28)))
+        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.amber.opacity(live ? 1 : 0.7), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .offset(x: x(item.start))
+        .contextMenu {
+            Button("Stretch to Full Clip") {
+                save(item.retimed(start: clip.edit.trimIn, end: clip.trimOut))
+            }
+            Button("Duplicate") {
+                queue.addFXClip(item.fx, to: clip.id, at: item.end, duration: item.duration)
+            }
+            Divider()
+            Button("Delete FX", role: .destructive) {
+                queue.updateEdit(clip.id) { $0.fxClips.removeAll { $0.id == item.id } }
+            }
+        }
+        .help("\(item.fx.title) (\(Timecode.short(item.start))–\(Timecode.short(item.end))) — drag edges to resize")
+    }
+
+    private func edge(_ part: Part) -> some View {
+        Rectangle().fill(Theme.amber.opacity(0.85)).frame(width: 5)
+            .contentShape(Rectangle().inset(by: -2))
+            .onHover { $0 ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
+            .highPriorityGesture(drag(part))
+    }
+
+    private func drag(_ part: Part) -> some Gesture {
+        DragGesture(minimumDistance: 2, coordinateSpace: .named("timelineContent"))
+            .onChanged { v in
+                let base = origin ?? item
+                if origin == nil { origin = base }
+                let dt = Double(v.translation.width / max(width, 1)) * duration
+                let moved: FXClip
+                switch part {
+                case .body:
+                    let shift = min(max(dt, -base.start), duration - base.end)
+                    moved = base.retimed(start: base.start + shift, end: base.end + shift)
+                case .left:
+                    moved = base.retimed(start: min(max(0, base.start + dt), base.end - 0.15), end: base.end)
+                case .right:
+                    moved = base.retimed(start: base.start, end: min(max(base.start + 0.15, base.end + dt), duration))
+                }
+                save(moved, persist: false)
+                playback.seek(part == .right ? moved.end - 0.01 : moved.start)
+            }
+            .onEnded { _ in
+                origin = nil
+                queue.updateEdit(clip.id) { _ in }
+            }
+    }
+
+    private func save(_ f: FXClip, persist: Bool = true) {
+        queue.updateEdit(clip.id, persist: persist) { e in
+            guard let i = e.fxClips.firstIndex(where: { $0.id == f.id }) else { return }
+            e.fxClips[i] = f
         }
     }
 }

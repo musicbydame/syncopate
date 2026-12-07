@@ -1,6 +1,25 @@
 import CoreImage
 import Foundation
 
+/// A timed FX span placed on a clip or timeline (CapCut / TikTok style): drag to move, drag edges to resize.
+struct FXClip: Codable, Hashable, Identifiable, Sendable {
+    var id = UUID()
+    var fx: FX
+    var start: Double
+    var end: Double
+    var intensity: Double = 0.75
+    var speed: Double = 1.0
+
+    var duration: Double { max(0.1, end - start) }
+
+    func retimed(start s: Double, end e: Double) -> FXClip {
+        var copy = self
+        copy.start = max(0, s)
+        copy.end = max(copy.start + 0.15, e)
+        return copy
+    }
+}
+
 /// Beat-synced and continuous looks inspired by CapCut's short-form FX (Black Flash, Shake 1, Rebound Swing,
 /// Zoom Punch, Mini Zoom, Camera Flash, RGB Split, Glitch, Mirror Beats, Halo Blur, Play Pendulum, Club Vignette,
 /// Color on Drop, VHS Grain). Pure function of time so preview and export match frame-for-frame.
@@ -57,6 +76,81 @@ enum FX: String, Codable, CaseIterable, Sendable, Hashable {
         case .vhs: "Moving film grain, tape softness and subtle color bleed"
         }
     }
+
+    /// Drag-and-drop payload prefix so FX tiles can be dropped onto timelines and video tracks.
+    static let dragPrefix = "syncopate-fx:"
+    var dragPayload: String { Self.dragPrefix + rawValue }
+    static func fromDragPayload(_ s: String) -> FX? {
+        guard s.hasPrefix(dragPrefix) else { return nil }
+        return FX(rawValue: String(s.dropFirst(dragPrefix.count)))
+    }
+
+    /// Renders all timed `FXClip`s active at `t` (plus any legacy whole-clip `fx` set).
+    static func render(_ image: CIImage, t: Double, clips: [FXClip], legacyFX: Set<FX> = [], timing: Timing) -> CIImage {
+        var out = legacyFX.isEmpty ? image : render(image, t: t, fx: legacyFX, timing: timing)
+        for c in clips where t >= c.start && t < c.end {
+            var local = timing
+            local.intensity = c.intensity
+            local.speed = c.speed
+            // Timed FX clips are explicitly placed by the user, so they shouldn't be gated by `fromDrop`.
+            local.fromDrop = false
+            out = render(out, t: t, fx: [c.fx], timing: local)
+        }
+        return out
+    }
+
+    /// Stylized stock-footage frame (neon concert stage + spotlights + grid) for live FX preview tiles.
+    static let stockPreviewImage: CIImage = {
+        let size = CGRect(x: 0, y: 0, width: 240, height: 150)
+        // Deep stage backdrop gradient (midnight violet → warm coral horizon)
+        let bg = CIFilter(name: "CILinearGradient", parameters: [
+            "inputPoint0": CIVector(x: 120, y: 150),
+            "inputColor0": CIColor(red: 0.08, green: 0.05, blue: 0.18, alpha: 1),
+            "inputPoint1": CIVector(x: 120, y: 0),
+            "inputColor1": CIColor(red: 0.35, green: 0.12, blue: 0.28, alpha: 1),
+        ])!.outputImage!.cropped(to: size)
+        // Left cyan/mint spotlight
+        let spotL = CIFilter(name: "CIRadialGradient", parameters: [
+            "inputCenter": CIVector(x: 62, y: 98),
+            "inputRadius0": 8, "inputRadius1": 75,
+            "inputColor0": CIColor(red: 0.25, green: 0.95, blue: 0.85, alpha: 0.95),
+            "inputColor1": CIColor(red: 0.25, green: 0.95, blue: 0.85, alpha: 0),
+        ])!.outputImage!.cropped(to: size)
+        // Right warm coral/gold spotlight
+        let spotR = CIFilter(name: "CIRadialGradient", parameters: [
+            "inputCenter": CIVector(x: 178, y: 88),
+            "inputRadius0": 10, "inputRadius1": 80,
+            "inputColor0": CIColor(red: 1.0, green: 0.42, blue: 0.32, alpha: 0.95),
+            "inputColor1": CIColor(red: 1.0, green: 0.42, blue: 0.32, alpha: 0),
+        ])!.outputImage!.cropped(to: size)
+        // Crisp center silhouette & geometric stage bars so shakes, mirrors, and glitches read immediately.
+        let stageFloor = CIImage(color: CIColor(red: 0.05, green: 0.04, blue: 0.09, alpha: 0.9))
+            .cropped(to: CGRect(x: 0, y: 0, width: 240, height: 38))
+        let deck = CIImage(color: CIColor(red: 0.92, green: 0.94, blue: 1.0, alpha: 0.92))
+            .cropped(to: CGRect(x: 78, y: 38, width: 84, height: 14))
+        let person = CIImage(color: CIColor(red: 0.06, green: 0.05, blue: 0.1, alpha: 0.96))
+            .cropped(to: CGRect(x: 102, y: 52, width: 36, height: 48))
+        let head = CIFilter(name: "CIRadialGradient", parameters: [
+            "inputCenter": CIVector(x: 120, y: 112),
+            "inputRadius0": 12, "inputRadius1": 14,
+            "inputColor0": CIColor(red: 0.06, green: 0.05, blue: 0.1, alpha: 0.98),
+            "inputColor1": CIColor(red: 0.06, green: 0.05, blue: 0.1, alpha: 0),
+        ])!.outputImage!.cropped(to: size)
+        let stripeL = CIImage(color: CIColor(red: 0.98, green: 0.85, blue: 0.3, alpha: 0.9))
+            .cropped(to: CGRect(x: 24, y: 20, width: 6, height: 110))
+        let stripeR = CIImage(color: CIColor(red: 0.55, green: 0.35, blue: 1.0, alpha: 0.9))
+            .cropped(to: CGRect(x: 210, y: 20, width: 6, height: 110))
+        return head
+            .composited(over: person)
+            .composited(over: deck)
+            .composited(over: stageFloor)
+            .composited(over: stripeL)
+            .composited(over: stripeR)
+            .composited(over: spotR)
+            .composited(over: spotL)
+            .composited(over: bg)
+            .cropped(to: size)
+    }()
 
     /// Effects that trigger on the beat grid (or a synthetic 128 BPM grid when no master is linked).
     static let needsBeats: Set<FX> = [.blackFlash, .shake, .reboundSwing, .zoom, .miniZoom, .flash, .rgb, .glitch, .mirror]

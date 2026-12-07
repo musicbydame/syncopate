@@ -82,8 +82,8 @@ final class Playback {
         let state = fxState
         nonisolated(unsafe) let built = comp.0  // never mutated after build, as in export()
         fxVideo = try? await AVMutableVideoComposition.videoComposition(with: built) { request in
-            let (fx, timing) = state.get()
-            request.finish(with: FX.render(request.sourceImage, t: request.compositionTime.seconds, fx: fx, timing: timing), context: nil)
+            let (fx, clips, timing) = state.get()
+            request.finish(with: FX.render(request.sourceImage, t: request.compositionTime.seconds, clips: clips, legacyFX: fx, timing: timing), context: nil)
         }
         guard self.clip?.id == clip.id else { return }
         compositionKey = key
@@ -241,7 +241,7 @@ final class Playback {
                 .transformed(by: CGAffineTransform(translationX: (size.width - e.width * s) / 2, y: (size.height - e.height * s) / 2))
                 .cropped(to: CGRect(origin: .zero, size: size))
             let t = request.compositionTime.seconds  // composition time == clip time
-            let fill = FX.render(cropped, t: t, fx: edit.fx, timing: timing)
+            let fill = FX.render(cropped, t: t, clips: edit.fxClips, legacyFX: edit.fx, timing: timing)
             guard !edit.captions.isEmpty else { return request.finish(with: fill, context: nil) }
             nonisolated(unsafe) let request = request
             // CaptionOverlay is a pure function of time, so rendering it per frame matches the preview exactly.
@@ -320,8 +320,9 @@ final class Playback {
     /// Pushes the clip's FX to the preview compositor; a paused frame is re-rendered by seeking in place.
     private func syncFX() {
         let fx = fxBypass ? [] : clip?.edit.fx ?? []
+        let clips = fxBypass ? [] : clip?.edit.fxClips ?? []
         let timing = clip.map(Self.fxTiming) ?? FX.Timing(beats: [], drop: nil, fromDrop: true)
-        guard fxState.set(fx, timing), !isPlaying, composition != nil else { return }
+        guard fxState.set(fx, clips, timing), !isPlaying, composition != nil else { return }
         seek(time)
     }
 
@@ -340,17 +341,19 @@ final class Playback {
 private final class FXState: @unchecked Sendable {
     private let lock = NSLock()
     private var fx: Set<FX> = []
+    private var clips: [FXClip] = []
     private var timing = FX.Timing(beats: [], drop: nil, fromDrop: true)
     private var key = ""
 
-    func get() -> (Set<FX>, FX.Timing) { lock.lock(); defer { lock.unlock() }; return (fx, timing) }
+    func get() -> (Set<FX>, [FXClip], FX.Timing) { lock.lock(); defer { lock.unlock() }; return (fx, clips, timing) }
 
     /// Returns whether anything changed.
-    func set(_ fx: Set<FX>, _ timing: FX.Timing) -> Bool {
-        let k = "\(fx.map(\.rawValue).sorted())|\(timing.beats.count)|\(timing.beats.first ?? 0)|\(timing.drop ?? -1)|\(timing.fromDrop)|\(timing.intensity)|\(timing.speed)"
+    func set(_ fx: Set<FX>, _ clips: [FXClip], _ timing: FX.Timing) -> Bool {
+        let clipKey = clips.map { "\($0.fx.rawValue):\($0.start):\($0.end):\($0.intensity):\($0.speed)" }.joined(separator: ",")
+        let k = "\(fx.map(\.rawValue).sorted())|\(clipKey)|\(timing.beats.count)|\(timing.beats.first ?? 0)|\(timing.drop ?? -1)|\(timing.fromDrop)|\(timing.intensity)|\(timing.speed)"
         lock.lock(); defer { lock.unlock() }
         guard k != key else { return false }
-        (self.fx, self.timing, key) = (fx, timing, k)
+        (self.fx, self.clips, self.timing, key) = (fx, clips, timing, k)
         return true
     }
 }

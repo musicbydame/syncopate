@@ -1,51 +1,57 @@
+import CoreImage
 import SwiftUI
 
-/// FX tab: CapCut-style beat & look FX, each a switch with intensity and rate controls. `F` bypasses all in preview.
+/// FX tab: CapCut / TikTok-style visual FX gallery with live stock-footage previews.
+/// Hover any tile to preview, drag onto the timeline (or click) to drop a timed FX span, then drag its edges to resize.
 struct FXInspectorView: View {
     @Environment(DropQueue.self) private var queue
+    @Environment(Playback.self) private var playback
     var clip: Clip
 
     private var hasBeats: Bool { !(clip.analysis?.grid?.beats.isEmpty ?? true) }
     private var hasDrop: Bool { clip.analysis?.grid?.drop != nil }
     private var edit: ClipEdit { clip.edit }
+    private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             tuningCard
             ForEach(FX.Category.allCases, id: \.self) { cat in
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text(cat.rawValue.uppercased())
                         .font(Theme.Fonts.mono(10.5, weight: .medium))
                         .foregroundStyle(Theme.faint)
                         .tracking(0.8)
-                    ForEach(FX.allCases.filter { $0.category == cat }, id: \.self) { fx in
-                        let available = fx == .colorDrop ? hasDrop : true
-                        row(fx.title, fx.help, on: Binding(
-                            get: { edit.fx.contains(fx) },
-                            set: { on in queue.updateEdit(clip.id) { if on { $0.fx.insert(fx) } else { $0.fx.remove(fx) } } }))
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(FX.allCases.filter { $0.category == cat }, id: \.self) { fx in
+                            let available = fx == .colorDrop ? hasDrop : true
+                            let count = edit.fxClips.filter { $0.fx == fx }.count
+                            FXPreviewTile(fx: fx, intensity: edit.fxIntensity, speed: edit.fxSpeed, count: count) {
+                                queue.addFXClip(fx, to: clip.id, at: playback.time)
+                            }
                             .disabled(!available)
                             .opacity(available ? 1 : 0.4)
+                        }
                     }
                 }
             }
-            Divider().overlay(Theme.line)
-            row("Start at the drop", hasDrop ? "Beat FX stay off until the drop hits" : "No drop detected in this clip",
-                on: Binding(get: { edit.fxFromDrop }, set: { v in queue.updateEdit(clip.id) { $0.fxFromDrop = v } }))
-                .disabled(!hasDrop)
-                .opacity(hasDrop ? 1 : 0.4)
+            if !edit.fxClips.isEmpty {
+                Divider().overlay(Theme.line)
+                activeList
+            }
         }
     }
 
     private var tuningCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(hasBeats ? "Locked to master beat grid" : "Running at 128 BPM (link master to lock)")
+                Text(hasBeats ? "Drag onto timeline or click to add · Beat-locked" : "Drag onto timeline or click to add · 128 BPM")
                     .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.muted)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                if !edit.fx.isEmpty {
-                    MiniPillButton(title: "Clear", warning: true) {
-                        queue.updateEdit(clip.id) { $0.fx = [] }
+                if !edit.fxClips.isEmpty || !edit.fx.isEmpty {
+                    MiniPillButton(title: "Clear all", warning: true) {
+                        queue.updateEdit(clip.id) { $0.fxClips = []; $0.fx = [] }
                     }
                 }
             }
@@ -72,14 +78,90 @@ struct FXInspectorView: View {
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line))
     }
 
-    private func row(_ title: String, _ help: String, on: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(Theme.Fonts.medium(13.5)).foregroundStyle(Theme.slate)
-                Text(help).font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
+    private var activeList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("APPLIED (\(edit.fxClips.count))")
+                .font(Theme.Fonts.mono(10.5, weight: .medium)).foregroundStyle(Theme.faint).tracking(0.8)
+            ForEach(edit.fxClips) { item in
+                HStack(spacing: 8) {
+                    Button { playback.seek(item.start) } label: {
+                        HStack(spacing: 6) {
+                            Text(item.fx.title).font(Theme.Fonts.medium(12)).foregroundStyle(Theme.slate)
+                            Text("\(Timecode.short(item.start))–\(Timecode.short(item.end))")
+                                .font(Theme.Fonts.mono(10.5)).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Button {
+                        queue.updateEdit(clip.id) { $0.fxClips.removeAll { $0.id == item.id } }
+                    } label: {
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint)
+                    }
+                    .buttonStyle(.plain).help("Remove effect")
+                }
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.surface2))
             }
-            Spacer(minLength: 8)
-            GlassSwitch(isOn: on)
+        }
+    }
+}
+
+/// Visual FX tile with stylized stock-footage preview (animates live on hover), draggable onto timelines or clickable to add.
+struct FXPreviewTile: View {
+    var fx: FX
+    var intensity: Double = 0.75
+    var speed: Double = 1.0
+    var count: Int = 0
+    var onAdd: () -> Void
+
+    @State private var hovering = false
+    private static let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+
+    var body: some View {
+        Button(action: onAdd) {
+            VStack(alignment: .leading, spacing: 5) {
+                ZStack(alignment: .topTrailing) {
+                    if hovering {
+                        SwiftUI.TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { ctx in
+                            let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.0)
+                            previewImage(t: t)
+                        }
+                    } else {
+                        previewImage(t: 0.04)
+                    }
+                    if count > 0 {
+                        Text("×\(count)")
+                            .font(Theme.Fonts.mono(10, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5).padding(.vertical, 2)
+                            .background(Capsule().fill(Theme.accent))
+                            .padding(5)
+                    }
+                }
+                .frame(height: 66)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(hovering ? Theme.accent : (count > 0 ? Theme.violet : Theme.line), lineWidth: hovering || count > 0 ? 1.5 : 1))
+                Text(fx.title)
+                    .font(Theme.Fonts.medium(11.5))
+                    .foregroundStyle(hovering ? Theme.slate : Theme.silver)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { h in withAnimation(Theme.Motion.micro) { hovering = h } }
+        .draggable(fx.dragPayload)
+        .help("\(fx.help) — Hover to preview, drag onto timeline or click to add.")
+    }
+
+    @ViewBuilder private func previewImage(t: Double) -> some View {
+        let timing = FX.Timing(beats: [], drop: 0.5, fromDrop: false, intensity: intensity, speed: speed)
+        let out = FX.render(FX.stockPreviewImage, t: t, fx: [fx], timing: timing)
+        if let cg = Self.ci.createCGImage(out, from: FX.stockPreviewImage.extent) {
+            Image(decorative: cg, scale: 1).resizable().scaledToFill()
+        } else {
+            Color.black
         }
     }
 }

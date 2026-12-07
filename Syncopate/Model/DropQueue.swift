@@ -356,6 +356,16 @@ final class DropQueue {
         }
     }
 
+    /// Drops a timed FX span onto a clip's FX lane at `start` (clamped to clip duration).
+    func addFXClip(_ fx: FX, to id: Clip.ID, at start: Double, duration span: Double = 2.0) {
+        guard let clip = clips.first(where: { $0.id == id }) else { return }
+        let maxEnd = clip.duration ?? (start + span)
+        let s = min(max(0, start), max(0, maxEnd - 0.25))
+        let e = min(maxEnd, max(s + 0.25, s + span))
+        let item = FXClip(fx: fx, start: s, end: e, intensity: clip.edit.fxIntensity, speed: clip.edit.fxSpeed)
+        updateEdit(id) { $0.fxClips.append(item) }
+    }
+
     nonisolated static func probe(_ url: URL) async throws -> (duration: Double, size: CGSize, fps: Double, thumb: URL) {
         let asset = AVURLAsset(url: url)
         let (duration, tracks) = try await asset.load(.duration, .tracks)

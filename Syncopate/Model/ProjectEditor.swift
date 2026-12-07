@@ -60,7 +60,7 @@ final class ProjectEditor {
 
     private static func needsRebuild(_ a: Project, _ b: Project) -> Bool {
         a.clips != b.clips || a.tracks != b.tracks || a.landscape != b.landscape
-            || a.fx != b.fx || a.fxIntensity != b.fxIntensity || a.fxSpeed != b.fxSpeed
+            || a.fx != b.fx || a.fxClips != b.fxClips || a.fxIntensity != b.fxIntensity || a.fxSpeed != b.fxSpeed
     }
 
     /// The one way the project changes: snapshot for undo, save, and rebuild the player only when video/audio layout changed.
@@ -520,6 +520,32 @@ final class ProjectEditor {
 
     func deleteCaption(_ id: CaptionLine.ID) { change { $0.captions.removeAll { $0.id == id } } }
 
+    // MARK: Timed FX
+
+    func addFXClip(_ fx: FX, at start: Double? = nil, duration: Double = 2.0) {
+        let s = max(0, start ?? time)
+        let capEnd = project.duration > 0 ? min(project.duration, s + duration) : s + duration
+        let clip = FXClip(fx: fx, start: s, end: max(s + 0.25, capEnd), intensity: project.fxIntensity, speed: project.fxSpeed)
+        change { $0.fxClips.append(clip) }
+    }
+
+    func updateFXClip(_ id: FXClip.ID, key: String? = nil, _ f: (inout FXClip) -> Void) {
+        change(key: key.map { "fx-\(id)-\($0)" }) { p in
+            guard let i = p.fxClips.firstIndex(where: { $0.id == id }) else { return }
+            f(&p.fxClips[i])
+        }
+    }
+
+    func deleteFXClip(_ id: FXClip.ID) {
+        change { $0.fxClips.removeAll { $0.id == id } }
+    }
+
+    func duplicateFXClip(_ id: FXClip.ID) {
+        guard let orig = project.fxClips.first(where: { $0.id == id }) else { return }
+        let copy = FXClip(fx: orig.fx, start: orig.end, end: orig.end + orig.duration, intensity: orig.intensity, speed: orig.speed)
+        change { $0.fxClips.append(copy) }
+    }
+
     /// Mono mix of the project's audio at `rate`, placed by timestamp so gaps between clips stay silent.
     nonisolated static func mixdown(_ p: Project, rate: Double) async throws -> [Float] {
         let b = try await build(p)
@@ -687,7 +713,7 @@ final class ProjectEditor {
         let video = AVMutableVideoComposition()
         video.renderSize = canvas
         video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
-        if p.fx.isEmpty {
+        if p.fx.isEmpty && p.fxClips.isEmpty {
             var instructions: [AVVideoCompositionInstruction] = []
             for (a, b) in zip(cuts, cuts.dropFirst()) where b > a {
                 let mid = (a + b).seconds / 2
@@ -727,7 +753,7 @@ final class ProjectEditor {
                     return (t.trackID, f.transform)
                 }
                 instructions.append(EditorFXInstruction(timeRange: CMTimeRange(start: a, end: b), canvas: canvas,
-                                                        layers: layers, fx: p.fx, timing: timing))
+                                                        layers: layers, fx: p.fx, fxClips: p.fxClips, timing: timing))
             }
             video.customVideoCompositorClass = EditorFXCompositor.self
             video.instructions = instructions
@@ -777,14 +803,16 @@ private final class EditorFXInstruction: NSObject, AVVideoCompositionInstruction
     let canvas: CGSize
     let layers: [(trackID: CMPersistentTrackID, transform: CGAffineTransform)]
     let fx: Set<FX>
+    let fxClips: [FXClip]
     let timing: FX.Timing
 
     init(timeRange: CMTimeRange, canvas: CGSize, layers: [(trackID: CMPersistentTrackID, transform: CGAffineTransform)],
-         fx: Set<FX>, timing: FX.Timing) {
+         fx: Set<FX>, fxClips: [FXClip], timing: FX.Timing) {
         self.timeRange = timeRange
         self.canvas = canvas
         self.layers = layers
         self.fx = fx
+        self.fxClips = fxClips
         self.timing = timing
         self.requiredSourceTrackIDs = layers.map { NSNumber(value: $0.trackID) }
     }
@@ -821,7 +849,7 @@ private final class EditorFXCompositor: NSObject, AVVideoCompositing {
             let placed = src.transformed(by: matrix).cropped(to: rect)
             composed = placed.composited(over: composed)
         }
-        let out = FX.render(composed, t: request.compositionTime.seconds, fx: ins.fx, timing: ins.timing).cropped(to: rect)
+        let out = FX.render(composed, t: request.compositionTime.seconds, clips: ins.fxClips, legacyFX: ins.fx, timing: ins.timing).cropped(to: rect)
         ci.render(out, to: dst, bounds: rect, colorSpace: nil)
         request.finish(withComposedVideoFrame: dst)
     }
