@@ -52,22 +52,8 @@ struct RootView: View {
 private struct TopBar: View {
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
+    @Environment(\.openWindow) private var openWindow
     @Binding var railOpen: Bool
-    @State private var exportError: String?
-
-    private func export() {
-        guard let id = queue.selected?.id else { return }
-        Task {
-            do {
-                let url = try await playback.export()
-                queue.setStatus(id, .exported)
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            } catch {
-                exportError = error.localizedDescription
-            }
-        }
-    }
-
     var body: some View {
         HStack(spacing: 18) {
             Wordmark()
@@ -102,13 +88,16 @@ private struct TopBar: View {
                     .contentTransition(.numericText())
                     .transition(.opacity)
             }
-            GlassOrbButton(title: playback.exportProgress.map { "Exporting \(Int($0 * 100))%" } ?? "Export",
-                           systemImage: "square.and.arrow.up", primary: true,
-                           disabled: queue.selected?.duration == nil || playback.exportProgress != nil) { export() }
-                .keyboardShortcut("e", modifiers: .command)
-                .help("Export a 1080×1920 MP4 to Movies/Syncopate Exports (⌘E)")
-                .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
-                } message: { Text(exportError ?? "") }
+            GlassOrbButton(title: "Editor", systemImage: "square.stack.3d.up") { openWindow(id: "editor") }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .help("Open the multi-track Editor for free edits (⇧⌘E)")
+            ExportButton(progress: playback.exportProgress, disabled: queue.selected?.duration == nil,
+                         duration: queue.selected.map { $0.trimOut - $0.edit.trimIn } ?? 0) { settings in
+                guard let id = queue.selected?.id else { throw CocoaError(.fileReadUnknown) }
+                let url = try await playback.export(settings)
+                queue.setStatus(id, .exported)
+                return url
+            }
         }
         .padding(.leading, 84)  // clears the hidden title bar's traffic lights
         .padding(.trailing, 8)

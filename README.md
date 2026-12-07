@@ -69,7 +69,7 @@ Syncopate is being built in five phases. **Phases 1–4 (shell, audio sync, expo
 | `←` / `→` | Step one frame |
 | `⇧←` / `⇧→` | Step one beat |
 | `⌘O` | Add videos (and their audio) |
-| `⌘E` | Export the selected clip |
+| `⌘E` | Export options for the selected clip (Return exports) |
 
 ### Editor layout
 
@@ -77,6 +77,21 @@ Syncopate is being built in five phases. **Phases 1–4 (shell, audio sync, expo
 - **Stage.** A 9:16 preview with a transport bar and frame-accurate seeking. One `AVPlayer` drives the preview, timecode and playhead.
 - **Inspector.** Three tabs: **Audio**, **Captions** and **FX** (zoom punch, flash, shake, RGB split, mirror beats on the beat grid; color on the drop; VHS grain). Hook returns as a tab when it ships.
 - **Timeline.** Full width, with three lanes: **V1 Video** (filmstrip with drag-to-trim handles), **A1 Master** (waveform, beat grid, drop, sync lock badge) and **T1 Captions** (each caption is a section: **+** adds one at the playhead, drag to move, drag an edge to retime, double-click to edit the text, right-click to delete). The ruler's tick spacing adapts to clip length.
+
+### Multi-track Editor window
+
+The reel window stays the auto-sync flow. For anything else, like a track breakdown cut from quick screen clips with a face cam on top, **Editor** (`⇧⌘E`) opens a second window with a free timeline:
+
+- Stacked video tracks (V1, V2, … with **+ Track**). Higher tracks draw on top. Every clip keeps its own audio.
+- Drag clips in from the Media bin or Finder onto any track. **+** (`⌘I`) lays picked clips end to end on V1.
+- Drag a clip to move it in time or between tracks, and drag an edge to trim. Edges snap to other clips and the playhead. `⌘K` splits at the playhead, Delete removes the selected clip, and `⌘Z` / `⇧⌘Z` undo and redo.
+- Each clip is **Fill** or **Picture in picture**, with size, position, corner presets and volume. Clips on V2 and up start as a PiP in the bottom-right corner.
+- **Auto captions** in the inspector's Captions tab: transcribe every track or just the face cam's track (so music on another track can't confuse it). Then pick a style, position and size, and fix words in the line list. Lines sit on a **T1** caption lane, where you drag to move them, and they burn into the export.
+- 9:16 or 16:9 canvas. Export goes to `Movies/Syncopate Exports`. The edit autosaves and reopens where you left it.
+
+### Export options
+
+Export (`⌘E`) in either window opens a small sheet: resolution (720p, 1080p, 1440p, 4K), frame rate (24–60 fps), codec (H.264 for uploading, HEVC for smaller files, or a ProRes 422 `.mov` master with 24-bit audio) and quality (Social, High, Max). It shows the output size, bitrate and estimated file size. The last choice is remembered.
 
 ### Settings that already define the whole pipeline
 

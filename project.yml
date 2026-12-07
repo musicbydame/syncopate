@@ -55,6 +55,7 @@ targets:
       - Syncopate/Model/BeatGridAnalyzer.swift
       - Syncopate/Model/Captions.swift
       - Syncopate/Model/FX.swift
+      - Syncopate/Model/Project.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.musicbydame.syncopate.tests

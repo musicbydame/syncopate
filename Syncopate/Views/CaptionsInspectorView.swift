@@ -175,27 +175,8 @@ struct CaptionsInspectorView: View {
         job = Task {
             defer { if !Task.isCancelled { job = nil } }  // a cancelled run must not clear its replacement
             do {
-                let result: [CaptionWord]
-                if #available(macOS 26, *) {
-                    result = try await Transcriber.transcribeOnDevice(clip, dictionary: words) { label, p in
-                        Task { @MainActor in jobLabel = label; jobProgress = p }
-                    }
-                } else {
-                    if Transcriber.cli == nil {
-                        jobLabel = "Installing Whisper with Homebrew (once, a few minutes)"
-                        jobProgress = 0
-                        try await Transcriber.installCLI()
-                    }
-                    if !Transcriber.hasModel(m) {
-                        jobLabel = "Downloading Whisper \(m.title) (\(m.size), once)"
-                        jobProgress = 0
-                        try await Transcriber.download(m) { p in Task { @MainActor in jobProgress = p } }
-                    }
-                    jobLabel = "Listening to \(Transcriber.source(for: clip).label.lowercased())…"
-                    jobProgress = 0
-                    result = try await Transcriber.transcribe(clip, model: m, dictionary: words) { p in
-                        Task { @MainActor in jobProgress = p }
-                    }
+                let result = try await Transcriber.transcribe(clip, model: m, dictionary: words) { label, p in
+                    Task { @MainActor in jobLabel = label; jobProgress = p }
                 }
                 guard !Task.isCancelled else { return }
                 let aligned = lyrics.flatMap { Lyrics.align(result, to: $0) }
@@ -305,7 +286,7 @@ struct CaptionsInspectorView: View {
 }
 
 /// A style swatch that plays its own animation on a sample line while hovered or selected.
-private struct StyleTile: View {
+struct StyleTile: View {
     var style: CaptionStyle
     var selected: Bool
     var action: () -> Void

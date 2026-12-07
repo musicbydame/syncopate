@@ -216,9 +216,9 @@ final class Playback {
 
     // MARK: Export
 
-    /// Renders the loaded clip to a 1080×1920 MP4 in ~/Movies/Syncopate Exports: center-crop fill like the preview,
+    /// Renders the loaded clip to ~/Movies/Syncopate Exports with the chosen export settings: center-crop fill like the preview,
     /// burned-in captions, and the synced mix (always the master, whatever A/B is monitoring). Sources are only read.
-    func export() async throws -> URL {
+    func export(_ settings: ExportSettings) async throws -> URL {
         guard let clip, let built = composition else { throw CocoaError(.fileReadUnknown) }
         // Never mutated after build, so handing it to AVFoundation's export queues is safe.
         nonisolated(unsafe) let composition = built
@@ -227,10 +227,9 @@ final class Playback {
         defer { exportProgress = nil }
         let folder = URL(fileURLWithPath: Prefs.home + "/Movies/Syncopate Exports", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let out = folder.appendingPathComponent("\(clip.name) reel.mp4")
-        try? FileManager.default.removeItem(at: out)
+        let out = folder.appendingPathComponent("\(clip.name) reel.\(settings.fileExtension)")
 
-        let size = CGSize(width: 1080, height: 1920)
+        let size = settings.size(landscape: false)
         let edit = clip.edit
         let timing = Self.fxTiming(clip)
         let video = try await AVMutableVideoComposition.videoComposition(with: composition) { request in
@@ -255,21 +254,12 @@ final class Playback {
             }
         }
         video.renderSize = size
-
-        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
-            throw CocoaError(.featureUnsupported)
-        }
-        session.videoComposition = video
-        session.audioMix = mix(end: trimOut, switchAt: nil, exporting: true)
-        session.timeRange = CMTimeRange(start: CMTime(seconds: trimIn, preferredTimescale: 600),
-                                        end: CMTime(seconds: trimOut, preferredTimescale: 600))
-        let watcher = Task { [weak self] in
-            for await state in session.states(updateInterval: 0.1) {
-                if case .exporting(let p) = state { self?.exportProgress = p.fractionCompleted }
-            }
-        }
-        defer { watcher.cancel() }
-        try await session.export(to: out, as: .mp4)
+        video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(settings.fps))
+        let audio = mix(end: trimOut, switchAt: nil, exporting: true)
+        try await Exporter.render(composition, video: video, audio: audio,
+                                  timeRange: CMTimeRange(start: CMTime(seconds: trimIn, preferredTimescale: 600),
+                                                         end: CMTime(seconds: trimOut, preferredTimescale: 600)),
+                                  settings: settings, to: out) { p in Task { @MainActor [weak self] in self?.exportProgress = p } }
         return out
     }
 

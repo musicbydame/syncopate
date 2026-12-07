@@ -86,15 +86,12 @@ enum Transcriber {
         return (clip.url, 0, "Camera mic")
     }
 
-    /// Transcribes the clip's span of the source audio. Returned word times are clip seconds.
-    static func transcribe(_ clip: Clip, model m: Model, dictionary: [String],
+    /// Any 16 kHz mono audio through whisper. `vad` only for a vocal stem. Returned word times are seconds into `pcm`.
+    static func transcribe(pcm: [Float], vad: Bool, model m: Model, dictionary: [String],
                            progress: @escaping @Sendable (Double) -> Void) async throws -> [CaptionWord] {
         guard let cli else { throw Failure.noCLI }
-        guard let duration = clip.duration else { throw Failure.noAudio }
-        let src = source(for: clip)
         let rate = 16000.0
-        let all = try await AudioSyncEngine.readMono(src.url, sampleRate: rate, upTo: src.offset + duration)
-        let pcm = AudioSyncEngine.segment(all, start: Int((src.offset * rate).rounded()), count: Int(duration * rate))
+        let duration = Double(pcm.count) / rate
         guard pcm.contains(where: { abs($0) > 1e-4 }) else { throw Failure.noAudio }
 
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("syncopate-\(UUID().uuidString)", isDirectory: true)
@@ -107,7 +104,7 @@ enum Transcriber {
         var args = ["-m", modelURL(m).path, "-f", wav.path, "-l", "auto", "-ojf", "-of", work.appendingPathComponent("out").path,
                     "-sns", "-pp", "-np"]
         // VAD on a stem only: on a full mix Silero hears no voice at all (tested on real masters).
-        if clip.edit.vocalPath != nil { args += ["--vad", "-vm", modelsDir.appendingPathComponent(vadFile).path] }
+        if vad { args += ["--vad", "-vm", modelsDir.appendingPathComponent(vadFile).path] }
         // DTW word timing needs flash attention off, which on music sometimes decodes nothing; then retry without it.
         for extra in [["-nfa", "-dtw", m.dtw], []] {
             try Task.checkCancellation()
@@ -122,14 +119,12 @@ enum Transcriber {
 
     /// Apple's on-device SpeechTranscriber. On music it times words where they're sung (whisper spread them over the
     /// whole clip) and returns nothing for instrumentals (whisper made up lines). Word times are clip seconds.
+    /// Any 48 kHz mono audio through Apple's recognizer. Word times are seconds into `pcm`.
     @available(macOS 26, *)
-    static func transcribeOnDevice(_ clip: Clip, dictionary: [String],
+    static func transcribeOnDevice(pcm: [Float], label: String, dictionary: [String],
                                    status: @escaping @Sendable (String, Double) -> Void) async throws -> [CaptionWord] {
-        guard let duration = clip.duration else { throw Failure.noAudio }
-        let src = source(for: clip)
         let rate = 48000.0  // 16 kHz through AVAssetReader made results vary run to run on sung vocals; 48 kHz is stable
-        let all = try await AudioSyncEngine.readMono(src.url, sampleRate: rate, upTo: src.offset + duration)
-        let pcm = AudioSyncEngine.segment(all, start: Int((src.offset * rate).rounded()), count: Int(duration * rate))
+        let duration = Double(pcm.count) / rate
         guard pcm.contains(where: { abs($0) > 1e-4 }) else { throw Failure.noAudio }
 
         let locale = await SpeechTranscriber.supportedLocale(equivalentTo: .current) ?? Locale(identifier: "en-US")
@@ -138,7 +133,7 @@ enum Transcriber {
             status("Downloading Apple speech model (once)", 0)
             try await req.downloadAndInstall()
         }
-        status("Listening to \(src.label.lowercased())…", 0)
+        status("Listening to \(label.lowercased())…", 0)
 
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("syncopate-\(UUID().uuidString).wav")
         try writeWAV16(pcm, rate: rate, to: wav)
@@ -154,7 +149,7 @@ enum Transcriber {
                     guard text.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
                     words.append(CaptionWord(text: text, start: tr.start.seconds, end: min(tr.end.seconds, duration)))
                 }
-                status("Listening to \(src.label.lowercased())…", min(r.range.end.seconds / duration, 1))
+                status("Listening to \(label.lowercased())…", min(r.range.end.seconds / duration, 1))
             }
             return words
         }
@@ -168,6 +163,38 @@ enum Transcriber {
         } onCancel: { collect.cancel() }
         let words = try await collect.value.filter { $0.start < duration }
         return Captions.applyDictionary(words, dictionary)
+    }
+
+    /// Best available recognizer for any audio: Apple's on macOS 26+, else whisper (installed and downloaded once).
+    /// `pcm(rate)` supplies mono samples at the rate the recognizer wants.
+    static func auto(label: String, vad: Bool, model m: Model, dictionary: [String],
+                     pcm: @Sendable (Double) async throws -> [Float],
+                     status: @escaping @Sendable (String, Double) -> Void) async throws -> [CaptionWord] {
+        if #available(macOS 26, *) {
+            return try await transcribeOnDevice(pcm: pcm(48000), label: label, dictionary: dictionary, status: status)
+        }
+        if cli == nil {
+            status("Installing Whisper with Homebrew (once, a few minutes)", 0)
+            try await installCLI()
+        }
+        if !hasModel(m) {
+            status("Downloading Whisper \(m.title) (\(m.size), once)", 0)
+            try await download(m) { status("Downloading Whisper \(m.title) (\(m.size), once)", $0) }
+        }
+        let label = "Listening to \(label.lowercased())…"
+        status(label, 0)
+        return try await transcribe(pcm: pcm(16000), vad: vad, model: m, dictionary: dictionary) { status(label, $0) }
+    }
+
+    /// A reel clip's span of its best source (vocal stem > synced master > camera mic). Word times are clip seconds.
+    static func transcribe(_ clip: Clip, model m: Model, dictionary: [String],
+                           status: @escaping @Sendable (String, Double) -> Void) async throws -> [CaptionWord] {
+        guard let duration = clip.duration else { throw Failure.noAudio }
+        let src = source(for: clip)
+        return try await auto(label: src.label, vad: clip.edit.vocalPath != nil, model: m, dictionary: dictionary, pcm: { rate in
+            let all = try await AudioSyncEngine.readMono(src.url, sampleRate: rate, upTo: src.offset + duration)
+            return AudioSyncEngine.segment(all, start: Int((src.offset * rate).rounded()), count: Int(duration * rate))
+        }, status: status)
     }
 
     private static func writeWAV16(_ x: [Float], rate: Double, to url: URL) throws {

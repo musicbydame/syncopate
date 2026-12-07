@@ -1,0 +1,184 @@
+import AVFoundation
+import CoreImage
+import Foundation
+
+/// Render settings shared by both windows' Export. Stored in UserDefaults so the last choice sticks.
+struct ExportSettings: Codable, Hashable, Sendable {
+    enum Codec: String, Codable, CaseIterable, Sendable {
+        case h264 = "H.264", hevc = "HEVC", prores = "ProRes 422"
+        var blurb: String {
+            switch self {
+            case .h264: "Plays everywhere. Best for uploading."
+            case .hevc: "About a third smaller at the same quality."
+            case .prores: "Edit-grade master .mov. Large files."
+            }
+        }
+    }
+    enum Quality: String, Codable, CaseIterable, Sendable { case social = "Social", high = "High", max = "Max" }
+
+    /// Short side in pixels: 720, 1080, 1440 or 2160.
+    var resolution = 1080
+    var fps = 30
+    var codec = Codec.h264
+    var quality = Quality.high
+
+    static let resolutions = [(720, "720p"), (1080, "1080p"), (1440, "1440p"), (2160, "4K")]
+    static let rates = [24, 25, 30, 50, 60]
+
+    private static let key = "exportSettings"
+    static var saved: ExportSettings {
+        get { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? .init() }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: key) }
+    }
+
+    func size(landscape: Bool) -> CGSize {
+        let short = Double(resolution), long = (short * 16 / 9).rounded()
+        return landscape ? CGSize(width: long, height: short) : CGSize(width: short, height: long)
+    }
+
+    /// Video bits per second: 1080p30 H.264 at 10 / 20 / 40 Mbps, scaled by pixels and frame rate. Nil for ProRes.
+    var bitrate: Int? {
+        guard codec != .prores else { return nil }
+        let base: Double = switch quality { case .social: 10e6; case .high: 20e6; case .max: 40e6 }
+        let pixels = Double(resolution * resolution) / (1080 * 1080)
+        let motion = fps > 30 ? 1.5 : 1
+        return Int(base * pixels * motion * (codec == .hevc ? 0.65 : 1))
+    }
+
+    var fileType: AVFileType { codec == .prores ? .mov : .mp4 }
+    var fileExtension: String { codec == .prores ? "mov" : "mp4" }
+
+    /// Rough output size for the options sheet (ProRes 422 ≈ 147 Mbps at 1080p30).
+    func estimatedBytes(duration: Double) -> Double {
+        let video = Double(bitrate ?? Int(147e6 * Double(resolution * resolution) / (1080 * 1080) * Double(fps) / 30))
+        return (video + 320_000) * duration / 8
+    }
+}
+
+/// Reader → writer render, so bitrate, codec and frame rate are real choices (AVAssetExportSession only has presets).
+enum Exporter {
+    @MainActor static func render(_ asset: AVAsset, video: AVVideoComposition, audio: AVAudioMix?, timeRange: CMTimeRange,
+                       settings: ExportSettings, to url: URL, overlay: (@MainActor @Sendable (Double) -> CGImage?)? = nil,
+                       progress: @escaping @Sendable (Double) -> Void) async throws {
+        try? FileManager.default.removeItem(at: url)
+        let reader = try AVAssetReader(asset: asset)
+        reader.timeRange = timeRange
+        let writer = try AVAssetWriter(outputURL: url, fileType: settings.fileType)
+        writer.shouldOptimizeForNetworkUse = true  // moov atom first, so uploads can start playing right away
+        let size = video.renderSize
+
+        var pumps: [(AVAssetReaderOutput, AVAssetWriterInput)] = []
+        var adaptor: AVAssetWriterInputPixelBufferAdaptor?
+        let videoTracks = try await asset.loadTracks(withMediaType: .video)
+        if !videoTracks.isEmpty {
+            let out = AVAssetReaderVideoCompositionOutput(videoTracks: videoTracks,
+                                                          videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            out.videoComposition = video
+            var props: [String: Any] = [AVVideoExpectedSourceFrameRateKey: settings.fps, AVVideoMaxKeyFrameIntervalKey: settings.fps * 2]
+            if let bps = settings.bitrate { props[AVVideoAverageBitRateKey] = bps }
+            if settings.codec == .h264 { props[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel }
+            let codec: AVVideoCodecType = switch settings.codec { case .h264: .h264; case .hevc: .hevc; case .prores: .proRes422 }
+            var out_: [String: Any] = [
+                AVVideoCodecKey: codec,
+                AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
+            ]
+            if settings.codec != .prores { out_[AVVideoCompressionPropertiesKey] = props }
+            let input = AVAssetWriterInput(mediaType: .video, outputSettings: out_)
+            input.expectsMediaDataInRealTime = false
+            pumps.append((out, input))
+            if overlay != nil {
+                adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+                    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                    kCVPixelBufferWidthKey as String: Int(size.width), kCVPixelBufferHeightKey as String: Int(size.height),
+                ])
+            }
+        }
+        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        if !audioTracks.isEmpty {
+            let out = AVAssetReaderAudioMixOutput(audioTracks: audioTracks, audioSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2,
+                AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
+            ])
+            out.audioMix = audio
+            // ProRes masters keep uncompressed audio; uploads get 320 kbps AAC.
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings.codec == .prores
+                ? [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2,
+                   AVLinearPCMBitDepthKey: 24, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false]
+                : [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 320_000])
+            input.expectsMediaDataInRealTime = false
+            pumps.append((out, input))
+        }
+        for (out, input) in pumps {
+            out.alwaysCopiesSampleData = false
+            guard reader.canAdd(out), writer.canAdd(input) else { throw CocoaError(.featureUnsupported) }
+            reader.add(out)
+            writer.add(input)
+        }
+        guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
+        guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        writer.startSession(atSourceTime: timeRange.start)
+
+        let job = Job(reader: reader, writer: writer)
+        nonisolated(unsafe) let stamp = adaptor  // only used on the video queue
+        // No color management: frames go out exactly as the compositor made them.
+        let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+        try await withTaskCancellationHandler {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for (i, (out, input)) in pumps.enumerated() {
+                    nonisolated(unsafe) let (out, input) = (out, input)  // each pair is only touched on its own queue
+                    group.addTask {
+                        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                            input.requestMediaDataWhenReady(on: DispatchQueue(label: "syncopate.export.\(i)")) {
+                                while input.isReadyForMoreMediaData {
+                                    guard !job.cancelled, let buf = out.copyNextSampleBuffer() else {
+                                        input.markAsFinished()
+                                        return c.resume()
+                                    }
+                                    if i == 0, input.mediaType == .video {
+                                        let t = (buf.presentationTimeStamp - timeRange.start).seconds
+                                        progress(min(1, max(0, t / timeRange.duration.seconds)))
+                                    }
+                                    let ok: Bool
+                                    if let stamp, let overlay, input.mediaType == .video, let src = buf.imageBuffer, let pool = stamp.pixelBufferPool {
+                                        let t = buf.presentationTimeStamp
+                                        let top = DispatchQueue.main.sync { MainActor.assumeIsolated { overlay(t.seconds) } }
+                                        var dst: CVPixelBuffer?
+                                        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &dst)
+                                        let base = CIImage(cvPixelBuffer: src)
+                                        if let dst {
+                                            ci.render(top.map { CIImage(cgImage: $0).composited(over: base) } ?? base, to: dst)
+                                            ok = stamp.append(dst, withPresentationTime: t)
+                                        } else { ok = false }
+                                    } else {
+                                        ok = input.append(buf)
+                                    }
+                                    if !ok { job.cancel(); input.markAsFinished(); return c.resume() }
+                                }
+                            }
+                        }
+                    }
+                }
+                try await group.waitForAll()
+            }
+        } onCancel: { job.cancel() }
+
+        if job.cancelled || reader.status == .failed || writer.status == .failed {
+            let error = writer.error ?? reader.error ?? CancellationError()
+            writer.cancelWriting()
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+        await writer.finishWriting()
+        if let error = writer.error { throw error }
+    }
+
+    private final class Job: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false
+        nonisolated(unsafe) let reader: AVAssetReader
+        nonisolated(unsafe) let writer: AVAssetWriter
+        init(reader: AVAssetReader, writer: AVAssetWriter) { self.reader = reader; self.writer = writer }
+        var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+        func cancel() { lock.lock(); stopped = true; lock.unlock(); reader.cancelReading() }
+    }
+}

@@ -1,0 +1,406 @@
+import AVFoundation
+import AppKit
+import Observation
+import SwiftUI
+
+/// State and player for the free-edit Editor window: stacked video tracks, no auto-sync.
+/// Every edit is a snapshot of `Project`, so undo is just popping a stack. Sources are only read.
+@MainActor @Observable
+final class ProjectEditor {
+    let player = AVPlayer()
+    private(set) var project = Project()
+    var selection: TrackClip.ID?
+    private(set) var time = 0.0
+    private(set) var isPlaying = false
+    private(set) var exportProgress: Double?
+    /// Timeline zoom, points per second.
+    var zoom = 40.0
+    /// Transcription in flight: what it's doing and 0…1.
+    private(set) var captionStatus: (label: String, progress: Double)?
+    var captionError: String?
+    /// True while a caption is being typed, so bare-key shortcuts (Space, Delete…) stay out of the way.
+    var typing = false
+
+    @ObservationIgnored private var undoStack: [Project] = []
+    @ObservationIgnored private var redoStack: [Project] = []
+    /// Slider edits with the same key coalesce into one undo step.
+    @ObservationIgnored private var lastKey: String?
+    @ObservationIgnored private var buildTask: Task<Void, Never>?
+    @ObservationIgnored private var captionJob: Task<Void, Never>?
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var statusObserver: NSKeyValueObservation?
+
+    private static let file = URL(fileURLWithPath: Prefs.home + "/Library/Application Support/Syncopate/editor-project.json")
+
+    init() {
+        if let data = try? Data(contentsOf: Self.file), let p = try? JSONDecoder().decode(Project.self, from: data) { project = p }
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] t in
+            MainActor.assumeIsolated { self?.time = t.seconds }
+        }
+        statusObserver = player.observe(\.timeControlStatus) { [weak self] p, _ in
+            let playing = p.timeControlStatus != .paused
+            Task { @MainActor in self?.isPlaying = playing }
+        }
+        scheduleBuild()
+    }
+
+    var selected: TrackClip? { project.clips.first { $0.id == selection } }
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+
+    // MARK: Edits
+
+    /// The one way the project changes: snapshot for undo, save, rebuild the player.
+    func change(key: String? = nil, _ f: (inout Project) -> Void) {
+        let before = project
+        f(&project)
+        guard project != before else { return }
+        if key == nil || key != lastKey {
+            undoStack.append(before)
+            if undoStack.count > 200 { undoStack.removeFirst() }
+        }
+        lastKey = key
+        redoStack = []
+        commit()
+    }
+
+    func undo() {
+        guard let p = undoStack.popLast() else { return }
+        redoStack.append(project)
+        project = p
+        lastKey = nil
+        commit()
+    }
+
+    func redo() {
+        guard let p = redoStack.popLast() else { return }
+        undoStack.append(project)
+        project = p
+        lastKey = nil
+        commit()
+    }
+
+    func update(_ id: TrackClip.ID, key: String? = nil, _ f: (inout TrackClip) -> Void) {
+        change(key: key.map { "\(id)\($0)" }) { p in
+            guard let i = p.clips.firstIndex(where: { $0.id == id }) else { return }
+            var c = p.clips[i]
+            f(&c)
+            if p.fits(c) { p.clips[i] = c }  // a move or trim that would overlap snaps back
+        }
+    }
+
+    /// Adds media files at `start` on `track`; nil `start` appends each after the last clip on that track.
+    func add(_ urls: [URL], track: Int = 0, at start: Double? = nil) {
+        Task {
+            var placed: [TrackClip] = []
+            for url in urls {
+                let asset = AVURLAsset(url: url)
+                guard let (duration, tracks) = try? await asset.load(.duration, .tracks), duration.seconds > 0,
+                      tracks.contains(where: { $0.mediaType == .video || $0.mediaType == .audio }) else { continue }
+                var c = TrackClip(path: url.path, track: track, start: 0, sourceIn: 0, length: duration.seconds,
+                                  sourceDuration: duration.seconds, fill: track == 0)
+                if let v = tracks.first(where: { $0.mediaType == .video }),
+                   let (natural, pt) = try? await v.load(.naturalSize, .preferredTransform) {
+                    let box = CGRect(origin: .zero, size: natural).applying(pt)
+                    if box.height > 0 { c.aspect = box.width / box.height }
+                    if !c.fill { (c.x, c.y) = c.corner(1, 1, canvas: project.canvas) }
+                } else {
+                    c.hasVideo = false
+                }
+                placed.append(c)
+            }
+            guard !placed.isEmpty else { return }
+            change { p in
+                var t = start ?? p.clips.filter { $0.track == track }.map(\.end).max() ?? 0
+                for var c in placed {
+                    c.start = t
+                    p.insert(c)
+                    t += c.length
+                }
+            }
+            selection = project.clips.last?.id
+        }
+    }
+
+    func importFiles() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .audio]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add to V1"
+        panel.message = "Picked clips are laid end to end on V1, in the order shown."
+        if panel.runModal() == .OK { add(panel.urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) }
+    }
+
+    /// Cuts the selected clip at the playhead, or every clip under it when the selection isn't there.
+    func splitAtPlayhead() {
+        let t = time
+        change { p in
+            let hit = p.clips.filter { $0.start < t && t < $0.end }
+            let targets = hit.contains { $0.id == selection } ? hit.filter { $0.id == selection } : hit
+            for c in targets { p.split(c.id, at: t) }
+        }
+    }
+
+    func deleteSelected() {
+        guard let id = selection else { return }
+        change { $0.clips.removeAll { $0.id == id } }
+        selection = nil
+    }
+
+    func addTrack() { change { $0.tracks += 1 } }
+
+    func setLandscape(_ on: Bool) { change { $0.landscape = on } }
+
+    // MARK: Captions
+
+    var isTranscribing: Bool { captionJob != nil }
+
+    /// Auto captions from the timeline audio, or one track's (the face cam) so music on other tracks can't confuse it.
+    func transcribeCaptions(track: Int?) {
+        captionJob?.cancel()
+        captionError = nil
+        var source = project
+        if let track { source.clips = source.clips.filter { $0.track == track } }
+        guard !source.clips.isEmpty else { captionError = "Nothing on that track."; return }
+        let audio = source
+        let d = UserDefaults.standard
+        let dictionary = (d.string(forKey: Prefs.dictionary) ?? Prefs.defaultDictionary)
+            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let model = Transcriber.model(d.string(forKey: Prefs.whisperModel))
+        let label = track.map { "V\($0 + 1)" } ?? "timeline audio"
+        captionStatus = ("Listening to \(label)…", 0)
+        captionJob = Task {
+            defer { if !Task.isCancelled { captionJob = nil; captionStatus = nil } }
+            do {
+                let words = try await Transcriber.auto(label: label, vad: false, model: model, dictionary: dictionary,
+                                                       pcm: { rate in try await Self.mixdown(audio, rate: rate) }) { l, p in
+                    Task { @MainActor [weak self] in if self?.captionJob != nil { self?.captionStatus = (l, p) } }
+                }
+                guard !Task.isCancelled else { return }
+                let lines = Captions.group(words)
+                change { $0.captions = lines }
+                if lines.isEmpty { captionError = "No speech found. Add lines by hand with +." }
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled { captionError = error.localizedDescription }
+            }
+        }
+    }
+
+    func cancelTranscribe() {
+        captionJob?.cancel()
+        captionJob = nil
+        captionStatus = nil
+    }
+
+    func addCaption() {
+        let line = Captions.manual("New caption", at: time)
+        change { $0.captions = Captions.normalized($0.captions + [line]) }
+    }
+
+    func editCaption(_ id: CaptionLine.ID, key: String? = nil, _ f: (CaptionLine) -> CaptionLine) {
+        change(key: key.map { "\(id)\($0)" }) { p in
+            guard let i = p.captions.firstIndex(where: { $0.id == id }) else { return }
+            p.captions[i] = f(p.captions[i])
+            p.captions = Captions.normalized(p.captions)
+        }
+    }
+
+    func deleteCaption(_ id: CaptionLine.ID) { change { $0.captions.removeAll { $0.id == id } } }
+
+    /// Mono mix of the project's audio at `rate`, placed by timestamp so gaps between clips stay silent.
+    nonisolated static func mixdown(_ p: Project, rate: Double) async throws -> [Float] {
+        let b = try await build(p)
+        let tracks = try await b.composition.loadTracks(withMediaType: .audio)
+        guard !tracks.isEmpty else { throw Transcriber.Failure.noAudio }
+        let reader = try AVAssetReader(asset: b.composition)
+        let out = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
+        ])
+        out.audioMix = b.audio
+        reader.add(out)
+        guard reader.startReading() else { throw reader.error ?? Transcriber.Failure.noAudio }
+        var x = [Float](repeating: 0, count: Int(b.composition.duration.seconds * rate))
+        while let buf = out.copyNextSampleBuffer() {
+            try Task.checkCancellation()
+            guard let block = buf.dataBuffer else { continue }
+            let n = CMBlockBufferGetDataLength(block) / 4
+            let at = Int((buf.presentationTimeStamp.seconds * rate).rounded())
+            var chunk = [Float](repeating: 0, count: n)
+            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: n * 4, destination: &chunk)
+            for (k, v) in chunk.enumerated() where at + k >= 0 && at + k < x.count { x[at + k] = v }
+        }
+        if reader.status == .failed { throw reader.error ?? Transcriber.Failure.noAudio }
+        return x
+    }
+
+    // MARK: Transport
+
+    func toggle() {
+        guard player.currentItem != nil else { return }
+        if isPlaying { return player.pause() }
+        if time >= project.duration - 0.02 { seek(0) }
+        player.play()
+    }
+
+    func seek(_ seconds: Double) {
+        let t = min(max(0, seconds), project.duration)
+        time = t
+        player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    func stepFrame(_ dir: Int) { seek(time + Double(dir) / 30) }
+
+    // MARK: Build
+
+    private func commit() {
+        if let data = try? JSONEncoder().encode(project) {
+            try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: Self.file, options: .atomic)
+        }
+        scheduleBuild()
+    }
+
+    /// Debounced so slider drags don't rebuild the composition on every tick.
+    private func scheduleBuild() {
+        buildTask?.cancel()
+        let project = project
+        buildTask = Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let result: Built?
+            do { result = project.clips.isEmpty ? nil : try await Self.build(project) } catch {
+                NSLog("Syncopate: editor composition failed: %@", String(describing: error))
+                return
+            }
+            guard !Task.isCancelled else { return }
+            let (at, resume) = (time, isPlaying)
+            guard let result else { return player.replaceCurrentItem(with: nil) }
+            let item = AVPlayerItem(asset: result.composition)
+            item.videoComposition = result.video
+            item.audioMix = result.audio
+            player.replaceCurrentItem(with: item)
+            seek(at)
+            if resume { player.play() }
+        }
+    }
+
+    struct Built {
+        let composition: AVComposition
+        let video: AVVideoComposition
+        let audio: AVAudioMix
+    }
+
+    /// One composition track per timeline track (clips on a track never overlap), so many clips stay cheap to decode.
+    /// `size`/`fps` default to the 1080-wide preview canvas at 30 fps; export passes its own.
+    nonisolated static func build(_ p: Project, size: CGSize? = nil, fps: Int = 30) async throws -> Built {
+        let canvas = size ?? p.canvas
+        func sec(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 60000) }
+        let comp = AVMutableComposition()
+        var sources: [AVURLAsset] = []  // a track doesn't retain its asset; keep them alive through the inserts (-12780)
+        var videoTracks: [Int: AVMutableCompositionTrack] = [:], audioTracks: [Int: AVMutableCompositionTrack] = [:]
+        var frames: [(clip: TrackClip, transform: CGAffineTransform)] = []
+        let mix = AVMutableAudioMix()
+        var params: [Int: AVMutableAudioMixInputParameters] = [:]
+
+        func put(_ src: AVAssetTrack, _ c: TrackClip, into t: AVMutableCompositionTrack) async throws -> Bool {
+            let want = CMTimeRange(start: sec(c.sourceIn), duration: sec(c.length))
+            let r = want.intersection(try await src.load(.timeRange))
+            guard r.duration > .zero else { return false }
+            let end = t.segments.last?.timeMapping.target.end ?? .zero
+            // max(): rounding can leave the previous clip a tick past this one's start.
+            let at = CMTimeMaximum(sec(c.start) + (r.start - want.start), end)
+            if at > end { t.insertEmptyTimeRange(CMTimeRange(start: end, end: at)) }
+            try t.insertTimeRange(r, of: src, at: at)
+            return true
+        }
+
+        for c in p.clips.sorted(by: { $0.start < $1.start }) {
+            let asset = AVURLAsset(url: URL(fileURLWithPath: c.path))
+            sources.append(asset)
+            if c.hasVideo, let v = try await asset.loadTracks(withMediaType: .video).first {
+                guard let t = videoTracks[c.track] ?? comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+                else { continue }
+                videoTracks[c.track] = t
+                if try await put(v, c, into: t) {
+                    let (natural, pt) = try await v.load(.naturalSize, .preferredTransform)
+                    let box = CGRect(origin: .zero, size: natural).applying(pt)
+                    let r = c.rect(canvas: canvas, source: box.size)
+                    let s = r.width / box.width
+                    frames.append((c, pt.concatenating(CGAffineTransform(translationX: -box.minX, y: -box.minY))
+                        .concatenating(CGAffineTransform(scaleX: s, y: s))
+                        .concatenating(CGAffineTransform(translationX: r.minX, y: r.minY))))
+                }
+            }
+            if let a = try await asset.loadTracks(withMediaType: .audio).first,
+               let t = audioTracks[c.track] ?? comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                audioTracks[c.track] = t
+                if try await put(a, c, into: t) {
+                    let param = params[c.track] ?? AVMutableAudioMixInputParameters(track: t)
+                    params[c.track] = param
+                    param.setVolume(Float(c.volume), at: sec(c.start))
+                }
+            }
+        }
+        withExtendedLifetime(sources) {}
+        mix.inputParameters = Array(params.values)
+
+        // Instructions must tile the whole composition; cut wherever any clip starts or ends.
+        let total = comp.duration
+        let edges = Set(p.clips.flatMap { [sec($0.start), sec($0.end)] }).filter { $0 > .zero && $0 < total }
+        let cuts = [CMTime.zero] + edges.sorted() + [total]
+        let order = videoTracks.sorted { $0.key > $1.key }  // first layer instruction draws on top
+        var instructions: [AVVideoCompositionInstruction] = []
+        for (a, b) in zip(cuts, cuts.dropFirst()) where b > a {
+            let mid = (a + b).seconds / 2
+            let ins = AVMutableVideoCompositionInstruction()
+            ins.timeRange = CMTimeRange(start: a, end: b)
+            ins.layerInstructions = order.map { track, t in
+                let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: t)
+                if let f = frames.first(where: { $0.clip.track == track && $0.clip.start <= mid && mid < $0.clip.end }) {
+                    layer.setTransform(f.transform, at: a)
+                } else {
+                    layer.setOpacity(0, at: a)
+                }
+                return layer
+            }
+            instructions.append(ins)
+        }
+        let video = AVMutableVideoComposition()
+        video.renderSize = canvas
+        video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
+        video.instructions = instructions
+        return Built(composition: comp, video: video, audio: mix)
+    }
+
+    // MARK: Export
+
+    static func captionFrame(_ project: Project, size: CGSize, time: Double) -> CGImage? {
+        let r = ImageRenderer(content: EditorCaptionLayer(project: project, time: time).frame(width: size.width, height: size.height))
+        r.scale = 1
+        return r.cgImage
+    }
+
+    /// Renders the timeline to ~/Movies/Syncopate Exports, rebuilt at the export size and frame rate.
+    func export(_ settings: ExportSettings) async throws -> URL {
+        player.pause()
+        exportProgress = 0
+        defer { exportProgress = nil }
+        let folder = URL(fileURLWithPath: Prefs.home + "/Movies/Syncopate Exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let stamp = Date().formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)",
+                                               timeZone: .current, calendar: .current))
+        let out = folder.appendingPathComponent("Edit \(stamp).\(settings.fileExtension)")
+        let size = settings.size(landscape: project.landscape)
+        let b = try await Self.build(project, size: size, fps: settings.fps)
+        let project = project
+        // Same view as the preview, rendered per frame, so the export matches what you watched.
+        var overlay: (@MainActor @Sendable (Double) -> CGImage?)?
+        if !project.captions.isEmpty { overlay = { @MainActor @Sendable t in Self.captionFrame(project, size: size, time: t) } }
+        try await Exporter.render(b.composition, video: b.video, audio: b.audio,
+                                  timeRange: CMTimeRange(start: .zero, duration: b.composition.duration),
+                                  settings: settings, to: out, overlay: overlay) { p in Task { @MainActor [weak self] in self?.exportProgress = p } }
+        return out
+    }
+}

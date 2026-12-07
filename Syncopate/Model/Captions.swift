@@ -93,6 +93,9 @@ enum CaptionPosition: String, CaseIterable, Codable, Sendable {
 
 enum Captions {
     static let maxChars = 18, maxWords = 4, maxGap = 0.55
+    /// Words that lead into the next one; a length break never leaves them dangling at a line end.
+    static let leadIns: Set<String> = ["a", "an", "the", "to", "of", "and", "or", "but", "in", "on", "at", "for", "with",
+                                       "my", "your", "our", "their", "his", "her", "this", "that", "i", "i'm"]
 
     /// Words → display lines: break on a pause, end-of-phrase punctuation, or when a line gets long.
     static func group(_ words: [CaptionWord]) -> [CaptionLine] {
@@ -107,9 +110,13 @@ enum Captions {
                 // A word that closes the phrase may run one past the length limits rather than sit alone on the next line.
                 let closes = w.text.last.map { ".,!?;:".contains($0) } ?? false
                 let long = closes ? chars > maxChars + 8 || cur.count > maxWords : chars > maxChars || cur.count >= maxWords
-                if w.start - last.end > maxGap || phraseEnd || phraseStart || long {
+                if w.start - last.end > maxGap || phraseEnd || phraseStart {
                     lines.append(CaptionLine(words: cur))
                     cur = []
+                } else if long {
+                    let carry = cur.count > 1 && leadIns.contains(last.text.lowercased()) ? [cur.removeLast()] : []
+                    lines.append(CaptionLine(words: cur))
+                    cur = carry
                 }
             }
             cur.append(w)

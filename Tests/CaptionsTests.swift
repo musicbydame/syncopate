@@ -88,3 +88,8 @@ private func w(_ t: String, _ s: Double, _ e: Double) -> CaptionWord { CaptionWo
     #expect(lines[1].words[1].start >= 3.8 && lines[1].words[1].end <= 4.2)  // "the" fills the gap
     #expect(Lyrics.align([w("totally", 0, 1), w("unrelated", 1, 2)], to: text) == nil)
 }
+
+@Test func lengthBreakCarriesLeadInWordToNextLine() {
+    let words = ["then", "I", "layer", "the", "vocal", "chop"].enumerated().map { w($1, Double($0) * 0.3, Double($0) * 0.3 + 0.3) }
+    #expect(Captions.group(words).map(\.text) == ["then I layer", "the vocal chop"])
+}
