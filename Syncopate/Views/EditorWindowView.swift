@@ -1,45 +1,32 @@
 import AppKit
 import SwiftUI
 
-/// Free-edit window: media bin | canvas | clip inspector, with a multi-track timeline underneath.
-/// The reel window stays the auto-sync flow; this one is for breakdowns, face cam over screen, anything.
+/// Free-edit workspace embedded in the main window: media bin | canvas | inspector, with multi-track timeline underneath.
 struct EditorWindowView: View {
     @Environment(ProjectEditor.self) private var editor
-    @State private var dropping = false
 
     var body: some View {
         VStack(spacing: 8) {
-            EditorTopBar()
             HStack(spacing: 8) {
                 MediaBin().frame(width: 260)
                 EditorStage()
-                EditorInspector().frame(width: 300)
+                EditorInspector().frame(width: 320)
             }
-            EditorTimeline().frame(height: 300)
+            EditorTimeline().frame(height: 310)
         }
-        .padding(8)
-        .background(Theme.obsidian.ignoresSafeArea())
-        .background(Theme.sidebarGlow.ignoresSafeArea())
         .background(shortcuts)
-        // Files dropped outside a track append to V1.
-        .dropDestination(for: URL.self) { urls, _ in
-            editor.add(urls)
-            return true
-        } isTargeted: { t in withAnimation(Theme.Motion.micro) { dropping = t } }
-        .overlay {
-            if dropping {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .padding(4).allowsHitTesting(false)
-            }
-        }
     }
 
     private var shortcuts: some View {
         ZStack {
             key(.space) { editor.toggle() }
             key(.delete) { editor.deleteSelected() }
+            key(.escape) { editor.selection = [] }
             key("k", .command) { editor.splitAtPlayhead() }
+            key("c", .command) { editor.copySelected() }
+            key("v", .command) { editor.paste() }
+            key("d", .command) { editor.duplicateSelected() }
+            key("a", .command) { editor.selectAll() }
             key(.leftArrow) { editor.stepFrame(-1) }
             key(.rightArrow) { editor.stepFrame(1) }
             key("z", .command) { editor.undo() }
@@ -67,35 +54,6 @@ struct EditorCaptionLayer: View {
                 .frame(maxWidth: .infinity)
         }
         .allowsHitTesting(false)
-    }
-}
-
-private struct EditorTopBar: View {
-    @Environment(ProjectEditor.self) private var editor
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Text("EDITOR").font(.system(size: 19, weight: .bold).width(.condensed)).tracking(1.2).foregroundStyle(Theme.slate)
-            Picker("", selection: Binding(get: { editor.project.landscape }, set: { editor.setLandscape($0) })) {
-                Text("9:16").tag(false)
-                Text("16:9").tag(true)
-            }
-            .pickerStyle(.segmented).frame(width: 120).labelsHidden()
-            .help("Canvas: vertical reel or landscape")
-            Spacer()
-            Button { editor.undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                .disabled(!editor.canUndo).help("Undo (⌘Z)")
-            Button { editor.redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                .disabled(!editor.canRedo).help("Redo (⇧⌘Z)")
-            ExportButton(progress: editor.exportProgress, disabled: editor.project.clips.isEmpty,
-                         duration: editor.project.duration, landscape: editor.project.landscape) { try await editor.export($0) }
-        }
-        .buttonStyle(.plain)
-        .font(.system(size: 14, weight: .medium))
-        .foregroundStyle(Theme.slate)
-        .padding(.leading, 84)  // clears the hidden title bar's traffic lights
-        .padding(.trailing, 8)
-        .frame(height: 52)
     }
 }
 
@@ -208,7 +166,7 @@ private struct EditorInspector: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .editorPanel()
-        .onChange(of: editor.selection) { _, id in if id != nil { tab = "clip" } }
+        .onChange(of: editor.selection) { _, ids in if !ids.isEmpty { tab = "clip" } }
     }
 }
 
@@ -380,7 +338,7 @@ private struct CaptionRow: View {
     }
 }
 
-/// Layout and level for the selected clip.
+/// Layout and level for the selected clip, or batch actions when multiple clips are selected.
 private struct ClipInspector: View {
     @Environment(ProjectEditor.self) private var editor
 
@@ -388,13 +346,30 @@ private struct ClipInspector: View {
         VStack(alignment: .leading, spacing: 0) {
             if let c = editor.selected {
                 ScrollView { controls(c).padding(16) }
+            } else if editor.selection.count > 1 {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("\(editor.selection.count) clips selected")
+                        .font(Theme.Fonts.medium(15)).foregroundStyle(Theme.slate)
+                    Text("Drag any selected clip to move the group together, or use the actions below.")
+                        .font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        MiniPillButton(title: "Copy") { editor.copySelected() }
+                        MiniPillButton(title: "Duplicate") { editor.duplicateSelected() }
+                        MiniPillButton(title: "Delete", warning: true) { editor.deleteSelected() }
+                    }
+                    if editor.canPaste {
+                        MiniPillButton(title: "Paste at playhead") { editor.paste() }
+                    }
+                }
+                .padding(16)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Select a clip on the timeline").font(Theme.Fonts.medium(14)).foregroundStyle(Theme.slate)
                     Group {
-                        Text("Drag a clip to move it, or up and down to change track.")
-                        Text("Drag its edges to trim. Edges snap to other clips and the playhead.")
-                        Text("⌘K splits at the playhead, Delete removes, ⌘Z undoes.")
+                        Text("Drag across empty track space to mass-select multiple clips.")
+                        Text("Drag a clip to move it, or up and down to change track. Drag edges to trim.")
+                        Text("⌘C / ⌘V copy & paste, ⌘D duplicates, ⌘K splits, Delete removes, ⌘Z undoes.")
                     }
                     .font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -461,87 +436,243 @@ private struct ClipInspector: View {
 
 private struct EditorTimeline: View {
     @Environment(ProjectEditor.self) private var editor
-    private let laneH: CGFloat = 54, headerW: CGFloat = 70, rulerH: CGFloat = 28, capH: CGFloat = 34
+    @State private var marqueeStart: CGPoint?
+    @State private var marqueeEnd: CGPoint?
+    /// Live visual offset (dx, dTrack) while dragging a multi-clip selection.
+    @State private var groupDrag: (dx: CGFloat, dTrack: Int) = (0, 0)
+
+    private let laneH: CGFloat = 54, headerW: CGFloat = 148, rulerH: CGFloat = 28, capH: CGFloat = 34
+
+    private var marqueeRect: CGRect? {
+        guard let a = marqueeStart, let b = marqueeEnd else { return nil }
+        return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+    }
 
     var body: some View {
         @Bindable var editor = editor
         let p = editor.project
         let zoom = CGFloat(editor.zoom)
-        let width = CGFloat(max(p.duration, 30) + 20) * zoom
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Button { editor.addTrack() } label: { Label("Track", systemImage: "plus") }
-                    .help("Add a video track on top")
-                Spacer()
-                Image(systemName: "minus.magnifyingglass").foregroundStyle(Theme.muted)
-                Slider(value: $editor.zoom, in: 8...240).frame(width: 160)
-                Image(systemName: "plus.magnifyingglass").foregroundStyle(Theme.muted)
-            }
-            .buttonStyle(.plain).font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.slate)
-            .padding(.horizontal, 12).frame(height: 34)
+        let width = max(1200, CGFloat(max(p.duration, 30) + 20) * zoom)
+        let totalH = rulerH + capH + laneH * CGFloat(p.tracks)
+
+        VStack(alignment: .leading, spacing: 0) {
+            toolbar
             Divider().overlay(Theme.line)
             ScrollView(.vertical) {
                 HStack(alignment: .top, spacing: 0) {
+                    // Left: clearly labelled, color-coded track headers anchored to the top.
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: rulerH)
-                        HStack(spacing: 6) {
-                            Text("T1").font(Theme.Fonts.mono(12, weight: .medium)).foregroundStyle(Theme.slate)
-                            Button { editor.addCaption() } label: { Image(systemName: "plus").font(.system(size: 10, weight: .semibold)) }
-                                .buttonStyle(.plain).foregroundStyle(Theme.accent).help("Add a caption at the playhead")
+                        HStack {
+                            Text("TRACKS").font(Theme.Fonts.mono(10, weight: .medium)).tracking(0.8).foregroundStyle(Theme.faint)
+                            Spacer()
                         }
-                        .frame(width: headerW, height: capH)
-                        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
-                        ForEach((0..<p.tracks).reversed(), id: \.self) { t in
-                            Text("V\(t + 1)").font(Theme.Fonts.mono(12, weight: .medium)).foregroundStyle(Theme.slate)
-                                .frame(width: headerW, height: laneH)
-                                .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
-                        }
+                        .padding(.horizontal, 12)
+                        .frame(width: headerW, height: rulerH)
+                        .background(Theme.surface2)
+
+                        captionHeader
+                        ForEach((0..<p.tracks).reversed(), id: \.self) { t in trackHeader(t) }
                     }
-                    .overlay(alignment: .trailing) { Rectangle().fill(Theme.line).frame(width: 1) }
+                    .frame(width: headerW, alignment: .top)
+                    .background(Theme.surface)
+                    .overlay(alignment: .trailing) { Rectangle().fill(Theme.line2).frame(width: 1) }
+
+                    // Right: scrollable time ruler + tracks + marquee selection + clips + playhead.
                     ScrollView(.horizontal) {
                         ZStack(alignment: .topLeading) {
                             VStack(spacing: 0) {
                                 EditorRuler(zoom: Double(zoom))
                                     .frame(width: width, height: rulerH)
+                                    .background(Theme.surface2)
                                     .contentShape(Rectangle())
                                     .gesture(DragGesture(minimumDistance: 0).onChanged { editor.seek(Double($0.location.x / zoom)) })
-                                Rectangle().fill(Theme.surface3).frame(width: width, height: capH)
+                                Rectangle().fill(Theme.surface3.opacity(0.65)).frame(width: width, height: capH)
                                     .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
                                 ForEach((0..<p.tracks).reversed(), id: \.self) { t in lane(t, width: width, zoom: zoom) }
                             }
+                            .overlay(alignment: .topLeading) {
+                                // Subtle vertical time grid lines under the clips.
+                                TimelineGrid(zoom: Double(zoom))
+                                    .frame(width: width, height: totalH - rulerH)
+                                    .offset(y: rulerH)
+                                    .allowsHitTesting(false)
+                            }
+                            .overlay(alignment: .topLeading) {
+                                // Marquee drag layer across the video/audio tracks (clips sit above and capture their own drags).
+                                Color.clear
+                                    .frame(width: width, height: laneH * CGFloat(p.tracks))
+                                    .contentShape(Rectangle())
+                                    .offset(y: rulerH + capH)
+                                    .gesture(marqueeGesture(zoom: zoom))
+                            }
+
                             ForEach(p.captions) { line in
                                 CaptionChip(line: line, zoom: zoom, height: capH - 8).offset(y: rulerH + 4)
                             }
                             ForEach(p.clips) { c in
-                                ClipBlock(clip: c, zoom: zoom, laneH: laneH, y: y)
+                                ClipBlock(clip: c, zoom: zoom, laneH: laneH, y: y, groupDrag: $groupDrag)
                             }
-                            Rectangle().fill(Theme.accent).frame(width: 2, height: rulerH + capH + laneH * CGFloat(p.tracks))
-                                .offset(x: CGFloat(editor.time) * zoom - 1)
-                                .allowsHitTesting(false)
+                            if let rect = marqueeRect {
+                                Rectangle()
+                                    .fill(Theme.accent.opacity(0.16))
+                                    .overlay(Rectangle().strokeBorder(Theme.accent, lineWidth: 1.5))
+                                    .frame(width: rect.width, height: rect.height)
+                                    .offset(x: rect.minX, y: rect.minY)
+                                    .allowsHitTesting(false)
+                            }
+                            // Playhead
+                            VStack(spacing: 0) {
+                                RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: 10, height: 10)
+                                Rectangle().fill(Theme.accent).frame(width: 2)
+                            }
+                            .frame(width: 10, height: totalH, alignment: .top)
+                            .offset(x: CGFloat(editor.time) * zoom - 5)
+                            .allowsHitTesting(false)
                         }
+                        .frame(width: width, height: totalH, alignment: .topLeading)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Theme.surface3.opacity(0.45))
         }
         .editorPanel()
+    }
+
+    private var toolbar: some View {
+        @Bindable var editor = editor
+        return HStack(spacing: 10) {
+            MiniPillButton(title: "+ Track") { editor.addTrack() }
+                .help("Add an overlay video track on top")
+            MiniPillButton(title: "Split") { editor.splitAtPlayhead() }
+                .disabled(editor.project.clips.isEmpty)
+                .help("Split at playhead (⌘K)")
+            Rectangle().fill(Theme.line2).frame(width: 1, height: 16)
+
+            if !editor.selection.isEmpty {
+                GlassChip("\(editor.selection.count) selected", tone: .violet)
+                MiniPillButton(title: "Copy") { editor.copySelected() }.help("Copy selected clips (⌘C)")
+                MiniPillButton(title: "Duplicate") { editor.duplicateSelected() }.help("Duplicate selected clips (⌘D)")
+                MiniPillButton(title: "Delete", warning: true) { editor.deleteSelected() }.help("Delete selected clips (⌫)")
+            } else {
+                Text("Drag across tracks to mass-select · ⌘C / ⌘V / ⌫")
+                    .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
+                    .lineLimit(1)
+            }
+            if editor.canPaste {
+                MiniPillButton(title: "Paste") { editor.paste() }.help("Paste at playhead (⌘V)")
+            }
+            Spacer()
+            Image(systemName: "minus.magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.muted)
+            Slider(value: $editor.zoom, in: 8...240).frame(width: 140).tint(Theme.accent)
+            Image(systemName: "plus.magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.muted)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .background(Theme.surface)
+    }
+
+    private var captionHeader: some View {
+        HStack(spacing: 8) {
+            Rectangle().fill(Theme.accent).frame(width: 3)
+            Image(systemName: "captions.bubble").font(.system(size: 11)).foregroundStyle(Theme.accent)
+            Text("T1").font(Theme.Fonts.mono(11.5, weight: .semibold)).foregroundStyle(Theme.slate)
+            Text("Captions").font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.muted)
+            Spacer(minLength: 0)
+            Button { editor.addCaption() } label: { Image(systemName: "plus").font(.system(size: 10, weight: .semibold)) }
+                .buttonStyle(.plain).foregroundStyle(Theme.accent).padding(.trailing, 10)
+                .help("Add a caption at the playhead")
+        }
+        .frame(width: headerW, height: capH)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
+    private func trackHeader(_ t: Int) -> some View {
+        let isMain = t == 0
+        let count = editor.project.clips.filter { $0.track == t }.count
+        let barColor = isMain ? Theme.violet : Theme.music
+        return HStack(spacing: 8) {
+            Rectangle().fill(barColor).frame(width: 3)
+            Image(systemName: isMain ? "film" : "pip").font(.system(size: 11)).foregroundStyle(barColor)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
+                    Text("V\(t + 1)").font(Theme.Fonts.mono(12, weight: .semibold)).foregroundStyle(Theme.slate)
+                    Text(isMain ? "Main" : "Overlay").font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.muted)
+                }
+                Text(isMain ? "Full frame" : "Picture-in-picture")
+                    .font(Theme.Fonts.body(10)).foregroundStyle(Theme.faint)
+            }
+            Spacer(minLength: 0)
+            if count > 0 {
+                Text("\(count)").font(Theme.Fonts.mono(10.5)).foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(Capsule().fill(Theme.surface2))
+                    .padding(.trailing, 8)
+            }
+        }
+        .frame(width: headerW, height: laneH)
+        .background(isMain ? Theme.surface2.opacity(0.45) : .clear)
+        .overlay(alignment: .top) { Rectangle().fill(t == editor.project.tracks - 1 ? Theme.line2 : Theme.line).frame(height: 1) }
+    }
+
+    private func marqueeGesture(zoom: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 4)
+            .onChanged { v in
+                // Gesture coordinates are local to the tracks box (starts at y = rulerH + capH).
+                let start = CGPoint(x: v.startLocation.x, y: v.startLocation.y + rulerH + capH)
+                let cur = CGPoint(x: max(0, v.location.x), y: max(rulerH + capH, v.location.y + rulerH + capH))
+                marqueeStart = start
+                marqueeEnd = cur
+                let box = CGRect(x: min(start.x, cur.x), y: min(start.y, cur.y),
+                                 width: abs(cur.x - start.x), height: abs(cur.y - start.y))
+                var hit: Set<TrackClip.ID> = []
+                for c in editor.project.clips {
+                    let frame = CGRect(x: CGFloat(c.start) * zoom, y: y(c.track) + 5,
+                                       width: max(10, CGFloat(c.length) * zoom), height: laneH - 10)
+                    if box.intersects(frame) { hit.insert(c.id) }
+                }
+                editor.selection = hit
+            }
+            .onEnded { _ in
+                marqueeStart = nil
+                marqueeEnd = nil
+            }
     }
 
     private func y(_ track: Int) -> CGFloat { rulerH + capH + CGFloat(editor.project.tracks - 1 - track) * laneH }
 
     private func lane(_ t: Int, width: CGFloat, zoom: CGFloat) -> some View {
         Rectangle()
-            .fill(t % 2 == 0 ? Theme.surface : Theme.surface3)
+            .fill(t == 0 ? Theme.surface2.opacity(0.35) : (t % 2 == 0 ? Theme.surface.opacity(0.6) : Theme.surface3.opacity(0.45)))
             .frame(width: width, height: laneH)
-            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+            .overlay(alignment: .top) { Rectangle().fill(t == editor.project.tracks - 1 ? Theme.line2 : Theme.line).frame(height: 1) }
             .contentShape(Rectangle())
             .onTapGesture(coordinateSpace: .local) { loc in
-                editor.selection = nil
+                editor.selection = []
                 editor.seek(Double(loc.x / zoom))
             }
             .dropDestination(for: URL.self) { urls, loc in
                 editor.add(urls, track: t, at: Double(loc.x / zoom))
                 return true
             }
+    }
+}
+
+private struct TimelineGrid: View {
+    var zoom: Double
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Canvas { ctx, size in
+            let step = [0.5, 1, 2, 5, 10, 15, 30, 60].first { $0 * zoom >= 80 } ?? 120
+            let line = Theme.resolve(Theme.line, for: scheme).opacity(0.45)
+            var t = step
+            while t * zoom <= size.width {
+                ctx.fill(Path(CGRect(x: t * zoom, y: 0, width: 1, height: size.height)), with: .color(line))
+                t += step
+            }
+        }
     }
 }
 
@@ -575,58 +706,79 @@ private struct CaptionChip: View {
     }
 }
 
-/// One clip on the timeline: drag to move (and across tracks), drag an edge to trim, right-click for actions.
+/// One clip on the timeline: click (or ⌘/⇧-click) to select, drag to move (group-moves when multi-selected), drag edges to trim.
 private struct ClipBlock: View {
     @Environment(ProjectEditor.self) private var editor
     var clip: TrackClip
     var zoom: CGFloat
     var laneH: CGFloat
     var y: (Int) -> CGFloat
-    /// The clip as it would be after the drag in flight; committed (or rejected on overlap) on release.
+    @Binding var groupDrag: (dx: CGFloat, dTrack: Int)
+    /// Single-clip drag ghost; committed (or rejected on overlap) on release.
     @State private var ghost: TrackClip?
 
     private enum Part { case left, body, right }
 
     var body: some View {
         let c = ghost ?? clip
-        let selected = editor.selection == clip.id
-        let tint = clip.hasVideo ? Theme.violet : Theme.music
+        let selected = editor.selection.contains(clip.id)
+        let isGroupMoving = selected && editor.selection.count > 1 && (groupDrag.dx != 0 || groupDrag.dTrack != 0)
+        let tint = clip.hasVideo ? (clip.track == 0 ? Theme.violet : Theme.music) : Theme.amber
+        let shownTrack = isGroupMoving ? min(max(0, c.track + groupDrag.dTrack), editor.project.tracks - 1) : c.track
+        let shownX = max(0, CGFloat(c.start) * zoom + (isGroupMoving ? groupDrag.dx : 0))
+
         HStack(spacing: 0) {
             edge(.left)
-            HStack(spacing: 5) {
-                Image(systemName: clip.hasVideo ? (clip.fill ? "film" : "pip") : "waveform")
-                Text(clip.name).lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Image(systemName: clip.hasVideo ? (clip.fill ? "film" : "pip") : "waveform")
+                        .font(.system(size: 10.5))
+                    Text(clip.name).font(Theme.Fonts.medium(11.5)).lineLimit(1)
+                }
+                Text(Timecode.short(c.length)).font(Theme.Fonts.mono(10)).foregroundStyle(Theme.slate.opacity(0.75))
             }
-            .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.slate)
-            .padding(.horizontal, 4)
+            .foregroundStyle(Theme.slate)
+            .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .gesture(drag(.body))
+            .highPriorityGesture(drag(.body))
             .onHover { $0 ? NSCursor.openHand.push() : NSCursor.pop() }
             edge(.right)
         }
-        .frame(width: max(10, CGFloat(c.length) * zoom), height: laneH - 10)
-        .background(RoundedRectangle(cornerRadius: 5).fill(tint.opacity(selected ? 0.5 : 0.3)))
-        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(selected ? Theme.accent : tint.opacity(0.6), lineWidth: selected ? 2 : 1))
-        .clipShape(RoundedRectangle(cornerRadius: 5))
-        .opacity(ghost == nil ? 1 : 0.85)
-        .offset(x: CGFloat(c.start) * zoom, y: y(c.track) + 5)
-        .onTapGesture { editor.selection = clip.id }
+        .frame(width: max(16, CGFloat(c.length) * zoom), height: laneH - 10)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(tint.opacity(selected ? 0.55 : 0.28)))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .strokeBorder(selected ? Theme.accent : tint.opacity(0.65), lineWidth: selected ? 2 : 1))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .opacity(ghost == nil && !isGroupMoving ? 1 : 0.85)
+        .offset(x: shownX, y: y(shownTrack) + 5)
+        .onTapGesture {
+            let flags = NSEvent.modifierFlags
+            editor.select(clip.id, toggle: flags.contains(.command) || flags.contains(.shift))
+        }
         .contextMenu {
-            Button("Split at Playhead") { editor.selection = clip.id; editor.splitAtPlayhead() }
+            Button("Copy") { ensureSelected(); editor.copySelected() }
+            Button("Duplicate") { ensureSelected(); editor.duplicateSelected() }
+            Divider()
+            Button("Split at Playhead") { ensureSelected(); editor.splitAtPlayhead() }
             if clip.hasVideo {
                 Button(clip.fill ? "Picture in Picture" : "Fill Frame") { editor.update(clip.id) { $0.fill.toggle() } }
             }
-            Button("Delete", role: .destructive) { editor.selection = clip.id; editor.deleteSelected() }
+            Divider()
+            Button("Delete", role: .destructive) { ensureSelected(); editor.deleteSelected() }
         }
-        .help(clip.name)
+        .help("\(clip.name) (\(Timecode.short(clip.length)))")
+    }
+
+    private func ensureSelected() {
+        if !editor.selection.contains(clip.id) { editor.select(clip.id) }
     }
 
     private func edge(_ part: Part) -> some View {
-        Rectangle().fill(Theme.accent.opacity(0.6)).frame(width: 5)
+        Rectangle().fill(Theme.accent.opacity(0.65)).frame(width: 5)
             .contentShape(Rectangle().inset(by: -2))
             .onHover { $0 ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
-            .gesture(drag(part))
+            .highPriorityGesture(drag(part))
     }
 
     /// Nearest snap point within 8 pt of `t`.
@@ -637,7 +789,13 @@ private struct ClipBlock: View {
     private func drag(_ part: Part) -> some Gesture {
         DragGesture(minimumDistance: 2)
             .onChanged { v in
-                editor.selection = clip.id
+                if !editor.selection.contains(clip.id) { editor.select(clip.id) }
+                // Multi-clip group drag on body: move all selected clips together.
+                if part == .body, editor.selection.count > 1 {
+                    let dTrack = -Int((v.translation.height / laneH).rounded())
+                    groupDrag = (v.translation.width, dTrack)
+                    return
+                }
                 let points = editor.project.snapPoints(excluding: clip.id, playhead: editor.time)
                 let dt = Double(v.translation.width / zoom)
                 var g = clip
@@ -661,6 +819,13 @@ private struct ClipBlock: View {
                 ghost = g
             }
             .onEnded { _ in
+                if part == .body, editor.selection.count > 1 {
+                    let dt = Double(groupDrag.dx / zoom)
+                    let dTrack = groupDrag.dTrack
+                    groupDrag = (0, 0)
+                    if dt != 0 || dTrack != 0 { editor.moveSelected(by: dt, trackDelta: dTrack) }
+                    return
+                }
                 if let g = ghost { editor.update(clip.id) { $0 = g } }
                 ghost = nil
             }

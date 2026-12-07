@@ -20,19 +20,10 @@ struct SyncopateApp: App {
             RootView()
                 .environment(queue)
                 .environment(playback)
+                .environment(editor)
                 .preferredColorScheme(preferred)
                 .frame(minWidth: 1200, minHeight: 780)
                 .onAppear { ScrollActivity.install() }
-        }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1440, height: 900)
-
-        Window("Editor", id: "editor") {
-            EditorWindowView()
-                .environment(queue)
-                .environment(editor)
-                .preferredColorScheme(preferred)
-                .frame(minWidth: 1100, minHeight: 760)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)

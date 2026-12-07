@@ -10,7 +10,7 @@ import SwiftUI
 final class ProjectEditor {
     let player = AVPlayer()
     private(set) var project = Project()
-    var selection: TrackClip.ID?
+    var selection: Set<TrackClip.ID> = []
     private(set) var time = 0.0
     private(set) var isPlaying = false
     private(set) var exportProgress: Double?
@@ -21,6 +21,8 @@ final class ProjectEditor {
     var captionError: String?
     /// True while a caption is being typed, so bare-key shortcuts (Space, Delete…) stay out of the way.
     var typing = false
+    /// Copied clips for ⌘C / ⌘V, preserving relative start offsets and tracks.
+    private(set) var clipboard: [TrackClip] = []
 
     @ObservationIgnored private var undoStack: [Project] = []
     @ObservationIgnored private var redoStack: [Project] = []
@@ -45,9 +47,11 @@ final class ProjectEditor {
         scheduleBuild()
     }
 
-    var selected: TrackClip? { project.clips.first { $0.id == selection } }
+    var selected: TrackClip? { selection.count == 1 ? project.clips.first { $0.id == selection.first } : nil }
+    var selectedClips: [TrackClip] { project.clips.filter { selection.contains($0.id) } }
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
+    var canPaste: Bool { !clipboard.isEmpty }
 
     // MARK: Edits
 
@@ -118,15 +122,17 @@ final class ProjectEditor {
                 placed.append(c)
             }
             guard !placed.isEmpty else { return }
+            var addedIDs: Set<TrackClip.ID> = []
             change { p in
                 var t = start ?? p.clips.filter { $0.track == track }.map(\.end).max() ?? 0
                 for var c in placed {
                     c.start = t
                     p.insert(c)
+                    addedIDs.insert(c.id)
                     t += c.length
                 }
             }
-            selection = project.clips.last?.id
+            selection = addedIDs
         }
     }
 
@@ -139,20 +145,100 @@ final class ProjectEditor {
         if panel.runModal() == .OK { add(panel.urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) }
     }
 
-    /// Cuts the selected clip at the playhead, or every clip under it when the selection isn't there.
+    /// Cuts the selected clips at the playhead, or every clip under it when none of the selection is there.
     func splitAtPlayhead() {
         let t = time
         change { p in
             let hit = p.clips.filter { $0.start < t && t < $0.end }
-            let targets = hit.contains { $0.id == selection } ? hit.filter { $0.id == selection } : hit
+            let selHit = hit.filter { selection.contains($0.id) }
+            let targets = selHit.isEmpty ? hit : selHit
             for c in targets { p.split(c.id, at: t) }
         }
     }
 
+    func select(_ id: TrackClip.ID, toggle: Bool = false) {
+        if toggle {
+            if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+        } else {
+            selection = [id]
+        }
+    }
+
+    func selectAll() {
+        selection = Set(project.clips.map(\.id))
+    }
+
     func deleteSelected() {
-        guard let id = selection else { return }
-        change { $0.clips.removeAll { $0.id == id } }
-        selection = nil
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        change { $0.clips.removeAll { ids.contains($0.id) } }
+        selection = []
+    }
+
+    func copySelected() {
+        let picked = selectedClips.sorted { $0.start < $1.start }
+        guard !picked.isEmpty else { return }
+        clipboard = picked
+    }
+
+    func paste() {
+        guard !clipboard.isEmpty else { return }
+        let anchor = clipboard.map(\.start).min() ?? 0
+        let at = time
+        var pastedIDs: Set<TrackClip.ID> = []
+        change { p in
+            for orig in clipboard {
+                var c = orig
+                c.id = UUID()
+                c.start = max(0, at + (orig.start - anchor))
+                p.insert(c)
+                pastedIDs.insert(c.id)
+            }
+        }
+        selection = pastedIDs
+    }
+
+    func duplicateSelected() {
+        let picked = selectedClips.sorted { $0.start < $1.start }
+        guard !picked.isEmpty else { return }
+        let minStart = picked.map(\.start).min() ?? 0
+        let maxEnd = picked.map(\.end).max() ?? 0
+        let span = maxEnd - minStart
+        var dupIDs: Set<TrackClip.ID> = []
+        change { p in
+            for orig in picked {
+                var c = orig
+                c.id = UUID()
+                c.start = orig.start + span
+                p.insert(c)
+                dupIDs.insert(c.id)
+            }
+        }
+        selection = dupIDs
+    }
+
+    /// Moves all selected clips together by `(dt, dTrack)` if none collide with unselected clips.
+    func moveSelected(by dt: Double, trackDelta: Int) {
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        change { p in
+            let moving = p.clips.filter { ids.contains($0.id) }
+            let stay = p.clips.filter { !ids.contains($0.id) }
+            var moved: [TrackClip] = []
+            for var c in moving {
+                c.start = max(0, c.start + dt)
+                c.track = min(max(0, c.track + trackDelta), p.tracks - 1)
+                moved.append(c)
+            }
+            // Verify no overlap with stationary clips or among moved clips.
+            var check = p
+            check.clips = stay
+            for c in moved {
+                guard check.fits(c) else { return }
+                check.clips.append(c)
+            }
+            p.clips = check.clips
+        }
     }
 
     func addTrack() { change { $0.tracks += 1 } }

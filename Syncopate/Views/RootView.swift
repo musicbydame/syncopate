@@ -1,30 +1,38 @@
 import AppKit
 import SwiftUI
 
-/// Mockup layout (design/final/editor-mockup.png): top bar, then Drop Queue | 9:16 preview | inspector
-/// as floating panels, with the full-width 3-track timeline underneath.
+/// Main window: unified top bar with Sync | Editor mode toggle, then either the auto-sync reel workspace
+/// or the multi-track free-edit workspace inside the same window.
 struct RootView: View {
+    enum Mode: String { case sync, editor }
+
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
+    @Environment(ProjectEditor.self) private var editor
     @AppStorage(Prefs.watchFolder) private var watchFolder = Prefs.defaultWatchFolder
+    @State private var mode: Mode = .sync
     @State private var railOpen = true
     @State private var dropping = false
 
     var body: some View {
         VStack(spacing: 8) {
-            TopBar(railOpen: $railOpen)
-            HStack(spacing: 8) {
-                if railOpen {
-                    QueueRail()
-                        .frame(width: 300)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+            TopBar(mode: $mode, railOpen: $railOpen)
+            if mode == .sync {
+                HStack(spacing: 8) {
+                    if railOpen {
+                        QueueRail()
+                            .frame(width: 300)
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+                    }
+                    StageView()
+                    InspectorView()
+                        .frame(width: 340)
                 }
-                StageView()
-                InspectorView()
-                    .frame(width: 340)
+                TimelineView(clip: queue.selected)
+                    .frame(height: 260)
+            } else {
+                EditorWindowView()
             }
-            TimelineView(clip: queue.selected)
-                .frame(height: 260)
         }
         .padding([.horizontal, .bottom], 8)
         .background(Theme.obsidian.ignoresSafeArea())
@@ -38,65 +46,93 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        // Inner drop targets (master, stem) win over this one.
+        // Inner drop targets (tracks, master, stem) win over this one.
         .dropDestination(for: URL.self) { urls, _ in
-            queue.add(urls)
+            if mode == .editor { editor.add(urls) } else { queue.add(urls) }
             return true
         } isTargeted: { t in withAnimation(Theme.Motion.micro) { dropping = t } }
         .task { queue.watch(watchFolder) }
         .onChange(of: watchFolder) { _, path in queue.watch(path) }
         .onChange(of: queue.selected, initial: true) { _, clip in Task { await playback.update(clip) } }
+        .onChange(of: mode) { _, m in
+            if m == .editor { playback.player.pause() } else { editor.player.pause() }
+        }
     }
 }
 
 private struct TopBar: View {
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
-    @Environment(\.openWindow) private var openWindow
+    @Environment(ProjectEditor.self) private var editor
+    @Binding var mode: RootView.Mode
     @Binding var railOpen: Bool
+
     var body: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 14) {
             Wordmark()
-            Rectangle().fill(Theme.line2).frame(width: 1, height: 26)
-            Button {
-                withAnimation(Theme.Motion.move) { railOpen.toggle() }
-            } label: {
-                Image(systemName: "sidebar.left").font(.system(size: 14, weight: .medium))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(railOpen ? Theme.slate : Theme.muted)
-            .keyboardShortcut("0", modifiers: .command)
-            .help("Toggle Drop Queue (⌘0)")
-            HStack(spacing: 6) {
-                Text(queue.folder?.lastPathComponent ?? "Drop Folder")
-                    .foregroundStyle(Theme.muted)
-                if let clip = queue.selected {
-                    Text("/").foregroundStyle(Theme.faint)
-                    Text(clip.name).foregroundStyle(Theme.slate)
-                }
-            }
-            .font(Theme.Fonts.medium(16))
-            .lineLimit(1)
-            Spacer()
-            if let bpm = queue.selected?.analysis?.grid?.bpm {
-                Text(String(format: "%.1f BPM", bpm))
-                    .font(Theme.Fonts.mono(13, weight: .medium))
-                    .foregroundStyle(Theme.slate)
-                    .padding(.horizontal, 10).frame(height: 28)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.surface))
-                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, lineWidth: 1))
-                    .contentTransition(.numericText())
-                    .transition(.opacity)
-            }
-            GlassOrbButton(title: "Editor", systemImage: "square.stack.3d.up") { openWindow(id: "editor") }
+            Rectangle().fill(Theme.line2).frame(width: 1, height: 24)
+            GlassSegmentBar(options: [(RootView.Mode.sync, "Sync"), (RootView.Mode.editor, "Editor")], selection: $mode)
+                .help("Switch between Auto-Sync Reels and Multi-Track Editor (⇧⌘E)")
+            Button("") { withAnimation(Theme.Motion.short) { mode = mode == .sync ? .editor : .sync } }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
-                .help("Open the multi-track Editor for free edits (⇧⌘E)")
-            ExportButton(progress: playback.exportProgress, disabled: queue.selected?.duration == nil,
-                         duration: queue.selected.map { $0.trimOut - $0.edit.trimIn } ?? 0) { settings in
-                guard let id = queue.selected?.id else { throw CocoaError(.fileReadUnknown) }
-                let url = try await playback.export(settings)
-                queue.setStatus(id, .exported)
-                return url
+                .opacity(0).frame(width: 0, height: 0).allowsHitTesting(false)
+
+            if mode == .sync {
+                Rectangle().fill(Theme.line2).frame(width: 1, height: 20)
+                Button {
+                    withAnimation(Theme.Motion.move) { railOpen.toggle() }
+                } label: {
+                    Image(systemName: "sidebar.left").font(.system(size: 14, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(railOpen ? Theme.slate : Theme.muted)
+                .keyboardShortcut("0", modifiers: .command)
+                .help("Toggle Drop Queue (⌘0)")
+                HStack(spacing: 6) {
+                    Text(queue.folder?.lastPathComponent ?? "Drop Folder")
+                        .foregroundStyle(Theme.muted)
+                    if let clip = queue.selected {
+                        Text("/").foregroundStyle(Theme.faint)
+                        Text(clip.name).foregroundStyle(Theme.slate)
+                    }
+                }
+                .font(Theme.Fonts.medium(15))
+                .lineLimit(1)
+                Spacer()
+                if let bpm = queue.selected?.analysis?.grid?.bpm {
+                    Text(String(format: "%.1f BPM", bpm))
+                        .font(Theme.Fonts.mono(13, weight: .medium))
+                        .foregroundStyle(Theme.slate)
+                        .padding(.horizontal, 10).frame(height: 28)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.surface))
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, lineWidth: 1))
+                        .contentTransition(.numericText())
+                        .transition(.opacity)
+                }
+                ExportButton(progress: playback.exportProgress, disabled: queue.selected?.duration == nil,
+                             duration: queue.selected.map { $0.trimOut - $0.edit.trimIn } ?? 0) { settings in
+                    guard let id = queue.selected?.id else { throw CocoaError(.fileReadUnknown) }
+                    let url = try await playback.export(settings)
+                    queue.setStatus(id, .exported)
+                    return url
+                }
+            } else {
+                Rectangle().fill(Theme.line2).frame(width: 1, height: 20)
+                GlassSegmentBar(options: [(false, "9:16"), (true, "16:9")], selection: Binding(
+                    get: { editor.project.landscape }, set: { editor.setLandscape($0) }))
+                    .help("Canvas aspect: vertical reel or landscape")
+                Spacer()
+                HStack(spacing: 12) {
+                    Button { editor.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .disabled(!editor.canUndo).help("Undo (⌘Z)")
+                    Button { editor.redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                        .disabled(!editor.canRedo).help("Redo (⇧⌘Z)")
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.slate)
+                ExportButton(progress: editor.exportProgress, disabled: editor.project.clips.isEmpty,
+                             duration: editor.project.duration, landscape: editor.project.landscape) { try await editor.export($0) }
             }
         }
         .padding(.leading, 84)  // clears the hidden title bar's traffic lights
