@@ -6,7 +6,6 @@ enum Prefs {
     static let watchFolder = "watchFolder"
     static let mastersFolder = "mastersFolder"
     static let autoProcess = "autoProcess"
-    static let archiveAfterExport = "archiveAfterExport"
     static let proxyCache = "proxyCache"
 
     // Audio & Sync

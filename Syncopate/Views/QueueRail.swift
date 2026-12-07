@@ -8,6 +8,13 @@ struct QueueRail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PanelHead("Drop Queue") {
+                Button { queue.pickFiles() } label: {
+                    Image(systemName: "plus").font(.system(size: 13, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.muted)
+                .keyboardShortcut("o", modifiers: .command)
+                .help("Add videos (⌘O). Pick the track's audio file too to sync to it.")
                 Button { queue.revealDropFolder() } label: {
                     Image(systemName: "folder").font(.system(size: 13, weight: .medium))
                 }
@@ -49,14 +56,15 @@ struct QueueRail: View {
     }
 
     private var empty: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Drop clips here")
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Drag a video anywhere on this window")
                 .font(Theme.Fonts.medium(14))
                 .foregroundStyle(Theme.slate)
-            Text("Anything saved to \(queue.folder?.lastPathComponent ?? "the Drop Folder") shows up automatically. Sources are never modified.")
+            Text("Drop the track's WAV or AIFF with it and the clip syncs to that audio. Your files are never changed.")
                 .font(Theme.Fonts.body(12.5))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            GlassOrbButton(title: "Add Video…", systemImage: "plus") { queue.pickFiles() }
         }
         .padding(16)
     }

@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Right zone: clip card, then the four context tabs. Content fills in phase by phase.
+/// Right zone: clip card, then the context tabs. Hook and FX come back as tabs when they do something.
 struct InspectorView: View {
-    enum Tab: String, CaseIterable { case audio = "Audio", hook = "Hook", captions = "Captions", fx = "FX" }
+    enum Tab: String, CaseIterable { case audio = "Audio", captions = "Captions" }
 
     @Environment(DropQueue.self) private var queue
     @State private var tab: Tab = .audio
@@ -20,9 +20,7 @@ struct InspectorView: View {
             Group {
                 switch tab {
                 case .audio: audio
-                case .hook: note("Hook cards from keyframes, BPM and drop timing.")
                 case .captions: captions
-                case .fx: note("FX are opt-in. Nothing is applied until you add a pill.")
                 }
             }
             .padding(16)

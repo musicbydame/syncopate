@@ -28,12 +28,13 @@ It does that one job and skips the general-editor features, so there's no tool p
 
 ## What's working today
 
-Syncopate is being built in five phases. **Phase 1 (the shell) and Phase 2 (audio sync, beat grid and live preview) are done.** Each screenshot here is the real app running against real clips.
+Syncopate is being built in five phases. **Phases 1–4 (shell, audio sync, export and captions) are done.** Each screenshot here is the real app running against real clips.
 
 ### Drop Queue that watches a folder
 
 <img src="docs/screenshots/editor-light.png" alt="Syncopate editor in light mode">
 
+- **Drag and drop.** Drag a video anywhere onto the window (or press `⌘O`). Drop the track's WAV/AIFF in the same drag and the clip syncs to that file; drop an audio file on its own to link it to the selected clip. Imports are copied into the drop folder, so your originals stay where they are.
 - **FSEvents folder watching.** Anything with a `.mov`, `.mp4` or `.m4v` extension that lands in `~/Movies/Syncopate Drop` is picked up within half a second. Files that are still copying get retried on the next event.
 - **Read-only sources.** Thumbnails and caches go to `~/Library/Caches/Syncopate`, keyed by path and modification time. Nothing is ever written next to your footage.
 - **Metadata at a glance.** Each tile shows duration and a status pill (`Processing → Synced → Ready → Exported`). The inspector reads out SMPTE timecode, aspect ratio, resolution class and frame rate, for example `9:16 | 4K | 24 fps`.
@@ -67,12 +68,14 @@ Syncopate is being built in five phases. **Phase 1 (the shell) and Phase 2 (audi
 | `F` | FX bypass (Phase 3 shaders use this) |
 | `←` / `→` | Step one frame |
 | `⇧←` / `⇧→` | Step one beat |
+| `⌘O` | Add videos (and their audio) |
+| `⌘E` | Export the selected clip |
 
 ### Editor layout
 
 - **Top bar.** Breadcrumb of folder and clip, a collapsible queue (`⌘0`), and the Export button.
 - **Stage.** A 9:16 preview with a transport bar and frame-accurate seeking. One `AVPlayer` drives the preview, timecode and playhead.
-- **Inspector.** Exactly four tabs: **Audio, Hook, Captions, FX**.
+- **Inspector.** Two tabs: **Audio** and **Captions**. Hook and FX return as tabs when they ship.
 - **Timeline.** Full width, with three lanes: **V1 Video** (filmstrip with drag-to-trim handles), **A1 Master** (waveform, beat grid, drop, sync lock badge) and **FX Overlay**. The ruler's tick spacing adapts to clip length.
 
 ### Settings that already define the whole pipeline
@@ -83,10 +86,9 @@ Syncopate is being built in five phases. **Phase 1 (the shell) and Phase 2 (audi
 
 | Tab | What it controls |
 |---|---|
-| **Folders & Ingest** | Watched drop folder, masters/bounces folder, cache location, auto-process, archive after export |
+| **Folders & Ingest** | Watched drop folder, masters/bounces folder, cache location, auto-process |
 | **Audio & Sync** | Sync confidence threshold, studio camera-mic blend, live DJ room blend (250 Hz high-pass), loudness target (−14 / −12 LUFS or raw), true-peak ceiling |
 | **Captions** | Whisper model (base / small / medium), default caption preset, producer dictionary (`Ableton, CDJ, Serum, 808…`) so the gear names come out right |
-| **Hooks & AI** | Hook engine (Claude CLI, API or offline), optional artist snapshot for context, voice rules like "lowercase, no emojis, under 8 words" |
 | **Appearance** | Light, dark or system, safe-zone overlay, snap haptics |
 
 ## Design
@@ -110,8 +112,8 @@ Syncopate uses a "sunset editorial" look: deep obsidian and lavender surfaces, v
 |---|---|---|
 | 1 | App shell, theme, Drop Queue, preview, timeline, Settings | ✅ Done |
 | 2 | Audio sync to master (cross-correlation), beat grid + drop, 9:16 preview with safe zones, producer shortcuts | ✅ Done |
-| 3 | Metal compositor and FX pills on the FX lane, loudness-normalized export (LUFS / true-peak) | Next |
-| 4 | On-device word-level captions via whisper (stem-aware), transcript editor, hand-added lines, 12 caption styles | ✅ Done in preview; burned in with the Phase 3 export |
+| 3 | Export: 1080×1920 MP4 with center-crop, burned-in captions and the synced mix (`⌘E`, to `~/Movies/Syncopate Exports`) | ✅ Done. Metal FX and loudness boost (gain above 0 dB + limiter) are next |
+| 4 | On-device word-level captions via whisper (stem-aware), transcript editor, hand-added lines, 12 caption styles | ✅ Done, burned in on export |
 | 5 | Hook suggestions via `claude -p`, using keyframes, BPM, drop timing and your voice rules | Planned |
 
 ## Build it
@@ -119,7 +121,7 @@ Syncopate uses a "sunset editorial" look: deep obsidian and lavender surfaces, v
 Requirements: macOS 15+, Apple silicon, Xcode 16+, and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```sh
-brew install xcodegen whisper-cpp   # whisper-cpp for captions; models download on first Transcribe
+brew install xcodegen   # whisper-cpp installs itself (via Homebrew) and its model downloads on first Transcribe
 git clone <this repo> && cd <repo>
 xcodegen generate
 open Syncopate.xcodeproj   # or: xcodebuild -scheme Syncopate build

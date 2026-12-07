@@ -2,6 +2,7 @@ import AVFoundation
 import AppKit
 import CoreServices
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Watches the Drop Folder with FSEvents and indexes every video that lands in it.
 /// Read-only on sources: thumbnails go to the cache folder, never next to the clip.
@@ -14,6 +15,11 @@ final class DropQueue {
     private(set) var folder: URL?
     private var stream: FSEventStreamRef?
     private var indexing: Set<URL> = []
+    /// Masters dropped together with a video: linked instead of auto-matched once the copy is indexed.
+    private var pendingMasters: [URL: URL] = [:]
+    private var pendingSelect: URL?
+    /// Latest analysis per clip; an older run that finishes late (auto-match vs a dropped master) is discarded.
+    private var runs: [URL: UUID] = [:]
 
     var selected: Clip? { clips.first { $0.id == selection } }
 
@@ -53,6 +59,51 @@ final class DropQueue {
         if let folder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
     }
 
+    /// Videos dropped on the window or picked with Add: copied into the Drop Folder (an APFS clone, so instant on the
+    /// same volume) and indexed by FSEvents like any other drop. An audio file in the same drop becomes their master;
+    /// an audio file on its own links to the selected clip.
+    func add(_ urls: [URL]) {
+        guard let folder else { return }
+        let videos = urls.filter { Self.videoExtensions.contains($0.pathExtension.lowercased()) }
+        let master = urls.first { AudioSyncEngine.audioExtensions.contains($0.pathExtension.lowercased()) }
+        guard !videos.isEmpty else {
+            if let master, let id = selection { link(master: master, to: id) }
+            return
+        }
+        Task {
+            for src in videos {
+                guard let dest = try? await Task.detached(operation: { try Self.copyIn(src, to: folder) }).value else { continue }
+                if let master { link(master: master, to: dest) }
+                pendingSelect = dest
+            }
+            scan()
+        }
+    }
+
+    func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .audio]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.message = "Pick videos, plus the track's audio file to sync them to it."
+        if panel.runModal() == .OK { add(panel.urls) }
+    }
+
+    nonisolated static func copyIn(_ src: URL, to folder: URL) throws -> URL {
+        let fm = FileManager.default
+        if src.deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path { return src.standardizedFileURL }
+        func bytes(_ u: URL) -> Int? { try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize }
+        let base = src.deletingPathExtension().lastPathComponent, ext = src.pathExtension
+        var dest = folder.appendingPathComponent(src.lastPathComponent), n = 2
+        while fm.fileExists(atPath: dest.path) {
+            if bytes(dest) == bytes(src) { return dest.standardizedFileURL }  // same file dropped again
+            dest = folder.appendingPathComponent("\(base) \(n).\(ext)")
+            n += 1
+        }
+        try fm.copyItem(at: src, to: dest)
+        return dest.standardizedFileURL
+    }
+
     /// Reconciles `clips` with the folder contents (top level only).
     func scan() {
         guard let folder else { return }
@@ -67,7 +118,10 @@ final class DropQueue {
                 clips.insert(Clip(url: url), at: 0)
             }
         }
-        if selection.map({ !present.contains($0) }) ?? true { selection = clips.first?.id }
+        if let p = pendingSelect, present.contains(p) {
+            selection = p
+            pendingSelect = nil
+        } else if selection.map({ !present.contains($0) }) ?? true { selection = clips.first?.id }
         for clip in clips where clip.thumb == nil && !indexing.contains(clip.url) {
             indexing.insert(clip.url)
             Task { await index(clip.url) }
@@ -86,29 +140,32 @@ final class DropQueue {
             clips[i].fps = result.fps
             clips[i].thumb = result.thumb
         }
-        if let cached = ClipPipeline.load(url) {
+        if pendingMasters[url] == nil, let cached = ClipPipeline.load(url) {
             withAnimation(Theme.Motion.enter) {
                 clips[i].analysis = cached.analysis
                 clips[i].edit = cached.edit
                 clips[i].status = .ready
             }
         } else {
-            await analyze(url, master: nil)
+            await analyze(url, master: pendingMasters.removeValue(forKey: url))
         }
     }
 
     /// Runs sync + analysis off the main actor; `master` forces a manual link (keeps the user's trims).
     private func analyze(_ url: URL, master: URL?) async {
         guard let duration = clips.first(where: { $0.url == url })?.duration else { return }
+        let run = UUID()
+        runs[url] = run
         setStatus(url, .processing)
         let analysis = await ClipPipeline.run(url, duration: duration, master: master) { [weak self] synced in
-            guard let self, let i = self.clips.firstIndex(where: { $0.url == url }) else { return }
+            guard let self, self.runs[url] == run, let i = self.clips.firstIndex(where: { $0.url == url }) else { return }
             withAnimation(Theme.Motion.enter) {
                 self.clips[i].analysis = synced
                 if synced.masterPath != nil { self.clips[i].status = .synced }
             }
         }
-        guard let i = clips.firstIndex(where: { $0.url == url }) else { return }
+        guard runs[url] == run, let i = clips.firstIndex(where: { $0.url == url }) else { return }
+        runs[url] = nil
         withAnimation(Theme.Motion.enter) {
             clips[i].analysis = analysis
             if master != nil { clips[i].edit.nudge = 0 }
@@ -117,12 +174,14 @@ final class DropQueue {
         ClipPipeline.save(.init(analysis: analysis, edit: clips[i].edit), for: url)
     }
 
-    private func setStatus(_ url: URL, _ s: Clip.Status) {
+    func setStatus(_ url: URL, _ s: Clip.Status) {
         if let i = clips.firstIndex(where: { $0.url == url }) { withAnimation(Theme.Motion.short) { clips[i].status = s } }
     }
 
     /// Manual link / swap of the master (drag-drop or file picker). The master file is only read.
     func link(master: URL, to id: Clip.ID) {
+        // Still being indexed: index() picks the master up as soon as the duration is known.
+        if clips.first(where: { $0.id == id })?.duration == nil { pendingMasters[id] = master; return }
         Task { await analyze(id, master: master) }
     }
 

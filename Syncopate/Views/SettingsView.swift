@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// ⌘, — five tabs, all persisted to UserDefaults via `@AppStorage`.
+/// ⌘, — tabs, all persisted to UserDefaults via `@AppStorage`.
 struct SettingsView: View {
     enum Tab: String, CaseIterable {
         case folders = "Folders & Ingest", audio = "Audio & Sync", captions = "Captions", hooks = "Hooks & AI", appearance = "Appearance"
@@ -13,7 +13,6 @@ struct SettingsView: View {
     @AppStorage(Prefs.watchFolder) private var watchFolder = Prefs.defaultWatchFolder
     @AppStorage(Prefs.mastersFolder) private var mastersFolder = Prefs.defaultMastersFolder
     @AppStorage(Prefs.autoProcess) private var autoProcess = true
-    @AppStorage(Prefs.archiveAfterExport) private var archiveAfterExport = false
     @AppStorage(Prefs.proxyCache) private var proxyCache = Prefs.defaultProxyCache
     // Audio & Sync
     @AppStorage(Prefs.syncConfidence) private var syncConfidence = Prefs.defaultSyncConfidence
@@ -36,7 +35,8 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            EditorialTabBar(options: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)
+            // Hooks & AI stays hidden until hook suggestions ship.
+            EditorialTabBar(options: Tab.allCases.filter { $0 != .hooks }.map { ($0, $0.rawValue) }, selection: $tab)
             VStack(alignment: .leading, spacing: 16) {
                 switch tab {
                 case .folders: folders
@@ -63,7 +63,6 @@ struct SettingsView: View {
         folderRow("Masters / Bounces", $mastersFolder)
         folderRow("Proxy & thumbnail cache", $proxyCache)
         toggle("Auto-process new drops", $autoProcess)
-        toggle("Move source to Archive after export", $archiveAfterExport)
     }
 
     @ViewBuilder private var audio: some View {

@@ -91,6 +91,11 @@ struct CaptionsInspectorView: View {
         job = Task {
             defer { job = nil }
             do {
+                if Transcriber.cli == nil {
+                    jobLabel = "Installing Whisper with Homebrew (once, a few minutes)"
+                    jobProgress = 0
+                    try await Transcriber.installCLI()
+                }
                 if !Transcriber.hasModel(m) {
                     jobLabel = "Downloading Whisper \(m.title) (\(m.size), once)"
                     jobProgress = 0

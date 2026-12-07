@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import CoreImage
 import Observation
 import SwiftUI
 
@@ -17,6 +18,8 @@ final class Playback {
     private(set) var looping = false
     private(set) var fxBypass = false  // read by the Phase 3 compositor
     private(set) var hud: String?
+    /// 0…1 while an export runs.
+    private(set) var exportProgress: Double?
     /// True while a caption line is being typed, so bare-key shortcuts (Space, L, B…) stay out of the way.
     var typing = false
 
@@ -151,10 +154,10 @@ final class Playback {
         return g
     }
 
-    private func targetVolumes() -> [CMPersistentTrackID: Float] {
+    private func targetVolumes(exporting: Bool = false) -> [CMPersistentTrackID: Float] {
         var v: [CMPersistentTrackID: Float] = [:]
-        let cameraOnly = monitor == .camera || tracks.master == nil
-        // shortcut: AVAudioMix can't boost above unity, so quiet masters preview at 0 dB; the Phase 3 export applies full gain + limiter.
+        let cameraOnly = (monitor == .camera && !exporting) || tracks.master == nil
+        // shortcut: AVAudioMix can't boost above unity, so quiet masters stay at 0 dB in preview and export; add gain + limiter if that matters.
         let gain = Float(min(1, pow(10, (masterGainDB ?? 0) / 20)))
         if let id = tracks.master { v[id] = cameraOnly ? 0 : gain }
         if let id = tracks.hpf { v[id] = cameraOnly ? 0 : Float(clip?.edit.blend ?? 0) }
@@ -163,8 +166,8 @@ final class Playback {
     }
 
     /// 10 ms anti-click ramps at trim in/out and at any live volume change.
-    private func mix(end: Double, switchAt: Double?) -> AVAudioMix {
-        let targets = targetVolumes()
+    private func mix(end: Double, switchAt: Double?, exporting: Bool = false) -> AVAudioMix {
+        let targets = targetVolumes(exporting: exporting)
         let fade = CMTime(value: 1, timescale: 100)
         let start = trimIn
         let switched = switchAt.map { $0 > start + 0.01 && $0 < end - 0.03 } ?? false
@@ -191,6 +194,63 @@ final class Playback {
         item.audioMix = mix(end: trimOut, switchAt: time + 0.03)
         item.forwardPlaybackEndTime = CMTime(seconds: trimOut, preferredTimescale: 600)
         if time < trimIn || time > trimOut { seek(trimIn) }
+    }
+
+    // MARK: Export
+
+    /// Renders the loaded clip to a 1080×1920 MP4 in ~/Movies/Syncopate Exports: center-crop fill like the preview,
+    /// burned-in captions, and the synced mix (always the master, whatever A/B is monitoring). Sources are only read.
+    func export() async throws -> URL {
+        guard let clip, let built = composition else { throw CocoaError(.fileReadUnknown) }
+        // Never mutated after build, so handing it to AVFoundation's export queues is safe.
+        nonisolated(unsafe) let composition = built
+        player.pause()
+        exportProgress = 0
+        defer { exportProgress = nil }
+        let folder = URL(fileURLWithPath: Prefs.home + "/Movies/Syncopate Exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let out = folder.appendingPathComponent("\(clip.name) reel.mp4")
+        try? FileManager.default.removeItem(at: out)
+
+        let size = CGSize(width: 1080, height: 1920)
+        let edit = clip.edit
+        let video = try await AVMutableVideoComposition.videoComposition(with: composition) { request in
+            // sourceImage already has the track's rotation applied, origin at zero.
+            let e = request.sourceImage.extent
+            let s = max(size.width / e.width, size.height / e.height)
+            let fill = request.sourceImage
+                .transformed(by: CGAffineTransform(scaleX: s, y: s))
+                .transformed(by: CGAffineTransform(translationX: (size.width - e.width * s) / 2, y: (size.height - e.height * s) / 2))
+                .cropped(to: CGRect(origin: .zero, size: size))
+            guard !edit.captions.isEmpty else { return request.finish(with: fill, context: nil) }
+            let t = request.compositionTime.seconds  // composition time == clip time
+            nonisolated(unsafe) let request = request
+            // CaptionOverlay is a pure function of time, so rendering it per frame matches the preview exactly.
+            Task { @MainActor in
+                let r = ImageRenderer(content: CaptionOverlay(lines: edit.captions, style: edit.captionStyle, position: edit.captionPosition,
+                                                              size: edit.captionSize, time: t)
+                    .frame(width: size.width, height: size.height))
+                r.scale = 1
+                request.finish(with: r.cgImage.map { CIImage(cgImage: $0).composited(over: fill) } ?? fill, context: nil)
+            }
+        }
+        video.renderSize = size
+
+        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        session.videoComposition = video
+        session.audioMix = mix(end: trimOut, switchAt: nil, exporting: true)
+        session.timeRange = CMTimeRange(start: CMTime(seconds: trimIn, preferredTimescale: 600),
+                                        end: CMTime(seconds: trimOut, preferredTimescale: 600))
+        let watcher = Task { [weak self] in
+            for await state in session.states(updateInterval: 0.1) {
+                if case .exporting(let p) = state { self?.exportProgress = p.fractionCompleted }
+            }
+        }
+        defer { watcher.cancel() }
+        try await session.export(to: out, as: .mp4)
+        return out
     }
 
     // MARK: Transport

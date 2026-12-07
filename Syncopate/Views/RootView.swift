@@ -8,6 +8,7 @@ struct RootView: View {
     @Environment(Playback.self) private var playback
     @AppStorage(Prefs.watchFolder) private var watchFolder = Prefs.defaultWatchFolder
     @State private var railOpen = true
+    @State private var dropping = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -28,6 +29,20 @@ struct RootView: View {
         .padding([.horizontal, .bottom], 8)
         .background(Theme.obsidian.ignoresSafeArea())
         .background(Theme.sidebarGlow.ignoresSafeArea())
+        .overlay {
+            if dropping {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .padding(4)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        // Inner drop targets (master, stem) win over this one.
+        .dropDestination(for: URL.self) { urls, _ in
+            queue.add(urls)
+            return true
+        } isTargeted: { t in withAnimation(Theme.Motion.micro) { dropping = t } }
         .task { queue.watch(watchFolder) }
         .onChange(of: watchFolder) { _, path in queue.watch(path) }
         .onChange(of: queue.selected, initial: true) { _, clip in Task { await playback.update(clip) } }
@@ -36,7 +51,22 @@ struct RootView: View {
 
 private struct TopBar: View {
     @Environment(DropQueue.self) private var queue
+    @Environment(Playback.self) private var playback
     @Binding var railOpen: Bool
+    @State private var exportError: String?
+
+    private func export() {
+        guard let id = queue.selected?.id else { return }
+        Task {
+            do {
+                let url = try await playback.export()
+                queue.setStatus(id, .exported)
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            } catch {
+                exportError = error.localizedDescription
+            }
+        }
+    }
 
     var body: some View {
         HStack(spacing: 18) {
@@ -72,8 +102,13 @@ private struct TopBar: View {
                     .contentTransition(.numericText())
                     .transition(.opacity)
             }
-            // shortcut: export pipeline lands in Phase 3; button is present but disabled.
-            GlassOrbButton(title: "Export", systemImage: "square.and.arrow.up", primary: true, disabled: true) {}
+            GlassOrbButton(title: playback.exportProgress.map { "Exporting \(Int($0 * 100))%" } ?? "Export",
+                           systemImage: "square.and.arrow.up", primary: true,
+                           disabled: queue.selected?.duration == nil || playback.exportProgress != nil) { export() }
+                .keyboardShortcut("e", modifiers: .command)
+                .help("Export a 1080×1920 MP4 to Movies/Syncopate Exports (⌘E)")
+                .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
+                } message: { Text(exportError ?? "") }
         }
         .padding(.leading, 84)  // clears the hidden title bar's traffic lights
         .padding(.trailing, 8)

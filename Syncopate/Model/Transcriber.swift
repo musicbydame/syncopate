@@ -15,7 +15,7 @@ enum Transcriber {
         case noCLI, noAudio, whisper(String)
         var errorDescription: String? {
             switch self {
-            case .noCLI: "whisper-cli not found. Install it with: brew install whisper-cpp"
+            case .noCLI: "Whisper isn't installed and Homebrew wasn't found. Install Homebrew from brew.sh, then Transcribe again."
             case .noAudio: "This clip has no audio to transcribe."
             case .whisper(let s): "whisper failed: \(s)"
             }
@@ -34,6 +34,14 @@ enum Transcriber {
     static var cli: URL? {
         ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"].map(URL.init(fileURLWithPath:))
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    /// One-time `brew install whisper-cpp`, so first Transcribe works without a trip to Terminal.
+    static func installCLI() async throws {
+        guard let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].map(URL.init(fileURLWithPath:))
+            .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else { throw Failure.noCLI }
+        try await run(brew, ["install", "whisper-cpp"]) { _ in }
+        guard cli != nil else { throw Failure.noCLI }
     }
 
     /// One-time downloads from the whisper.cpp Hugging Face repos (the VAD model is under 1 MB).
