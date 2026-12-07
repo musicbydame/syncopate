@@ -13,6 +13,8 @@ final class DropQueue {
     var clips: [Clip] = []
     var selection: Clip.ID?
     private(set) var folder: URL?
+    /// Copied FX / caption style / mix attributes for Premiere-style Paste Attributes across clips.
+    private(set) var copiedAttributes: ClipEdit?
     private var stream: FSEventStreamRef?
     private var indexing: Set<URL> = []
     /// Masters dropped together with a video: linked instead of auto-matched once the copy is indexed.
@@ -266,6 +268,90 @@ final class DropQueue {
         withAnimation(Theme.Motion.short) {
             clips.removeAll { $0.id == id }
             if selection == id { selection = clips.first?.id }
+        }
+    }
+
+    func copyAttributes(_ id: Clip.ID) {
+        guard let clip = clips.first(where: { $0.id == id }) else { return }
+        copiedAttributes = clip.edit
+    }
+
+    /// Pastes FX, caption style/layout, loudness, and blend onto another clip (keeps its trim, nudge, and caption words).
+    func pasteAttributes(to id: Clip.ID) {
+        guard let src = copiedAttributes else { return }
+        updateEdit(id) { e in
+            e.fx = src.fx
+            e.fxFromDrop = src.fxFromDrop
+            e.fxIntensity = src.fxIntensity
+            e.fxSpeed = src.fxSpeed
+            e.captionStyle = src.captionStyle
+            e.captionPosition = src.captionPosition
+            e.captionSize = src.captionSize
+            e.blend = src.blend
+            e.loudness = src.loudness
+            e.truePeak = src.truePeak
+        }
+    }
+
+    /// Snaps Trim In to 4 bars (16 beats) before the detected drop (or earliest available beat before drop).
+    func snapTrimBeforeDrop(_ id: Clip.ID) {
+        guard let clip = clips.first(where: { $0.id == id }),
+              let grid = clip.analysis?.grid, let drop = grid.drop else { return }
+        let shift = clip.edit.nudge
+        let beats = grid.beats.map { $0 - shift }
+        let target: Double
+        if let dropIdx = beats.firstIndex(where: { $0 >= drop - shift - 0.05 }) {
+            target = beats[max(0, dropIdx - 16)]
+        } else {
+            target = max(0, drop - shift - 4.0)
+        }
+        updateEdit(id) { $0.trimIn = min(max(0, target), clip.trimOut - 0.5) }
+    }
+
+    /// Snaps Trim Out to the next beat after `time` (clamped to clip duration).
+    func snapTrimOutToBeat(_ id: Clip.ID, after time: Double) {
+        guard let clip = clips.first(where: { $0.id == id }), let duration = clip.duration,
+              let grid = clip.analysis?.grid else { return }
+        let shift = clip.edit.nudge
+        let beats = grid.beats.map { $0 - shift }
+        guard let next = beats.first(where: { $0 > max(time, clip.edit.trimIn + 0.5) }) else { return }
+        updateEdit(id) { $0.trimOut = min(duration, next) }
+    }
+
+    /// Re-runs auto-sync and analysis on this clip.
+    func resync(_ id: Clip.ID) {
+        Task { await analyze(id, master: nil) }
+    }
+
+    /// Detaches the linked master audio while keeping camera audio and trims.
+    func unlinkMaster(_ id: Clip.ID) {
+        guard let i = clips.firstIndex(where: { $0.id == id }), var a = clips[i].analysis else { return }
+        a.masterPath = nil
+        a.offset = 0
+        a.coarseOffset = 0
+        a.confidence = 0
+        a.transientCamera = []
+        a.transientMaster = []
+        a.lufs = nil
+        a.truePeak = nil
+        clips[i].analysis = a
+        clips[i].edit.nudge = 0
+        ClipPipeline.save(.init(analysis: a, edit: clips[i].edit), for: id)
+    }
+
+    /// Runs auto-captions directly on a clip (uses linked Genius/saved lyrics if present).
+    func autoTranscribe(_ id: Clip.ID) {
+        guard let clip = clips.first(where: { $0.id == id }) else { return }
+        let d = UserDefaults.standard
+        let model = Transcriber.model(d.string(forKey: Prefs.whisperModel))
+        let dict = (d.string(forKey: Prefs.dictionary) ?? Prefs.defaultDictionary)
+            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let lyricsKey = clip.analysis?.masterPath ?? clip.url.path
+        let linkedLyrics = (d.dictionary(forKey: Prefs.lyrics) as? [String: String])?[lyricsKey]
+        Task {
+            guard let words = try? await Transcriber.transcribe(clip, model: model, dictionary: dict, status: { _, _ in }) else { return }
+            let lines = linkedLyrics.flatMap { Lyrics.align(words, to: $0) } ?? Captions.group(words)
+            updateEdit(id) { $0.captions = lines }
         }
     }
 

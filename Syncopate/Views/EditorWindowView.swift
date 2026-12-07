@@ -22,6 +22,7 @@ struct EditorWindowView: View {
             key(.space) { editor.toggle() }
             key(.delete) { editor.deleteSelected() }
             key(.delete, .shift) { editor.rippleDeleteSelected() }
+            key("e", .shift) { editor.toggleEnabledSelected() }
             key(.escape) { editor.selection = [] }
             key("k", .command) { editor.splitAtPlayhead() }
             key("x", .command) { editor.cutSelected() }
@@ -735,11 +736,21 @@ private struct ClipBlock: View {
 
     private enum Part { case left, body, right }
 
+    private func clipTint(_ clip: TrackClip) -> Color {
+        switch clip.labelColor {
+        case "violet": Theme.violet
+        case "mint": Theme.mint
+        case "amber": Theme.amber
+        case "coral": Theme.coral300
+        default: clip.hasVideo ? (clip.track == 0 ? Theme.violet : Theme.music) : Theme.amber
+        }
+    }
+
     var body: some View {
         let c = ghost ?? clip
         let selected = editor.selection.contains(clip.id)
         let isGroupMoving = selected && editor.selection.count > 1 && (groupDrag.dx != 0 || groupDrag.dTrack != 0)
-        let tint = clip.hasVideo ? (clip.track == 0 ? Theme.violet : Theme.music) : Theme.amber
+        let tint = clipTint(clip)
         let shownTrack = isGroupMoving ? min(max(0, c.track + groupDrag.dTrack), editor.project.tracks - 1) : c.track
         let shownX = max(0, CGFloat(c.start) * zoom + (isGroupMoving ? groupDrag.dx : 0))
 
@@ -747,11 +758,21 @@ private struct ClipBlock: View {
             edge(.left)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Image(systemName: clip.hasVideo ? (clip.fill ? "film" : "pip") : "waveform")
+                    Image(systemName: clip.freeze ? "snowflake" : (clip.hasVideo ? (clip.fill ? "film" : "pip") : "waveform"))
                         .font(.system(size: 10.5))
-                    Text(clip.name).font(Theme.Fonts.medium(11.5)).lineLimit(1)
+                    Text(clip.name).font(Theme.Fonts.medium(11.5)).strikethrough(!clip.enabled).lineLimit(1)
                 }
-                Text(Timecode.short(c.length)).font(Theme.Fonts.mono(10)).foregroundStyle(Theme.slate.opacity(0.75))
+                HStack(spacing: 5) {
+                    Text(Timecode.short(c.length)).font(Theme.Fonts.mono(10)).foregroundStyle(Theme.slate.opacity(0.75))
+                    if clip.freeze {
+                        Text("HOLD").font(Theme.Fonts.mono(9, weight: .semibold)).foregroundStyle(Theme.amber)
+                    } else if abs(clip.speed - 1.0) > 0.01 {
+                        Text(String(format: "%.2g×", clip.speed)).font(Theme.Fonts.mono(9, weight: .semibold)).foregroundStyle(Theme.accent)
+                    }
+                    if clip.volume <= 0.001 && !clip.freeze {
+                        Image(systemName: "speaker.slash.fill").font(.system(size: 8.5)).foregroundStyle(Theme.muted)
+                    }
+                }
             }
             .foregroundStyle(Theme.slate)
             .padding(.horizontal, 6)
@@ -766,7 +787,7 @@ private struct ClipBlock: View {
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
             .strokeBorder(selected ? Theme.accent : tint.opacity(0.65), lineWidth: selected ? 2 : 1))
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .opacity(ghost == nil && !isGroupMoving ? 1 : 0.85)
+        .opacity(!clip.enabled ? 0.35 : (ghost == nil && !isGroupMoving ? 1 : 0.85))
         .offset(x: shownX, y: y(shownTrack) + 5)
         .onTapGesture {
             let flags = NSEvent.modifierFlags
@@ -779,16 +800,54 @@ private struct ClipBlock: View {
             Button("Duplicate") { ensureSelected(); editor.duplicateSelected() }
             Divider()
             Button("Split at Playhead") { ensureSelected(); editor.splitAtPlayhead() }
-            Button("Ripple Delete", role: .destructive) { ensureSelected(); editor.rippleDeleteSelected() }
-            Button("Delete", role: .destructive) { ensureSelected(); editor.deleteSelected() }
+            if clip.hasVideo {
+                Button("Freeze Frame (2s)") { editor.freezeFrame(clip.id) }
+                Button("Detach Audio") { editor.detachAudio(clip.id) }
+            }
+            Button("Replace Clip…") { editor.replaceClip(clip.id) }
             Divider()
+            Button(clip.enabled ? "Disable Clip" : "Enable Clip") { ensureSelected(); editor.toggleEnabledSelected() }
             Button(clip.volume > 0.001 ? "Mute Audio" : "Unmute Audio") { ensureSelected(); editor.toggleMuteSelected() }
             if clip.hasVideo {
                 Button(clip.fill ? "Picture in Picture" : "Fill Frame") { editor.update(clip.id) { $0.fill.toggle() } }
             }
-            Button("Reset Transform & Volume") { ensureSelected(); editor.resetSelected() }
+            Menu("Speed") {
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { sp in
+                    Button(sp == 1.0 ? "1× (Normal)" : String(format: "%.2g×", sp)) {
+                        ensureSelected(); editor.setSpeedSelected(sp)
+                    }
+                }
+            }
+            Menu("Fade") {
+                Button("Fade In: Off") { ensureSelected(); editor.setFadeSelected(in: 0) }
+                Button("Fade In: 0.25s") { ensureSelected(); editor.setFadeSelected(in: 0.25) }
+                Button("Fade In: 0.5s") { ensureSelected(); editor.setFadeSelected(in: 0.5) }
+                Divider()
+                Button("Fade Out: Off") { ensureSelected(); editor.setFadeSelected(out: 0) }
+                Button("Fade Out: 0.25s") { ensureSelected(); editor.setFadeSelected(out: 0.25) }
+                Button("Fade Out: 0.5s") { ensureSelected(); editor.setFadeSelected(out: 0.5) }
+            }
+            Menu("Move to Track") {
+                ForEach(0..<editor.project.tracks, id: \.self) { t in
+                    Button(t == 0 ? "V1 (Main)" : "V\(t + 1) (Overlay)") {
+                        ensureSelected(); editor.moveSelectedToTrack(t)
+                    }
+                }
+            }
+            Menu("Label Color") {
+                Button("Default") { ensureSelected(); editor.setLabelColorSelected(nil) }
+                Button("Violet") { ensureSelected(); editor.setLabelColorSelected("violet") }
+                Button("Mint") { ensureSelected(); editor.setLabelColorSelected("mint") }
+                Button("Amber") { ensureSelected(); editor.setLabelColorSelected("amber") }
+                Button("Coral") { ensureSelected(); editor.setLabelColorSelected("coral") }
+            }
+            Button("Reset All Settings") { ensureSelected(); editor.resetSelected() }
             Divider()
+            Button("Export This Clip") { editor.exportSelectedClip(clip.id) }
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: clip.path)]) }
+            Divider()
+            Button("Ripple Delete", role: .destructive) { ensureSelected(); editor.rippleDeleteSelected() }
+            Button("Delete", role: .destructive) { ensureSelected(); editor.deleteSelected() }
         }
         .help("\(clip.name) (\(Timecode.short(clip.length)))")
     }

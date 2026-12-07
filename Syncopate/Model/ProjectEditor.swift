@@ -223,9 +223,175 @@ final class ProjectEditor {
         change { p in
             for i in p.clips.indices where ids.contains(p.clips[i].id) {
                 p.clips[i].volume = 1
+                p.clips[i].speed = 1
+                p.clips[i].fadeIn = 0
+                p.clips[i].fadeOut = 0
+                p.clips[i].enabled = true
+                p.clips[i].labelColor = nil
                 p.clips[i].fill = p.clips[i].track == 0
                 p.clips[i].scale = 0.38
                 if !p.clips[i].fill { (p.clips[i].x, p.clips[i].y) = p.clips[i].corner(1, 1, canvas: p.canvas) }
+            }
+        }
+    }
+
+    func toggleEnabledSelected() {
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        let anyEnabled = selectedClips.contains(where: \.enabled)
+        change { p in
+            for i in p.clips.indices where ids.contains(p.clips[i].id) {
+                p.clips[i].enabled = !anyEnabled
+            }
+        }
+    }
+
+    func setSpeedSelected(_ speed: Double) {
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        change { p in
+            for i in p.clips.indices where ids.contains(p.clips[i].id) && !p.clips[i].freeze {
+                let c = p.clips[i]
+                let oldSpan = c.length * max(0.1, c.speed)
+                var updated = c
+                updated.speed = speed
+                updated.length = max(0.1, oldSpan / speed)
+                if p.fits(updated) {
+                    p.clips[i] = updated
+                } else {
+                    // Trim length to avoid colliding with the next clip on the same track.
+                    let nextStart = p.clips.filter { $0.id != c.id && $0.track == c.track && $0.start >= c.start }.map(\.start).min()
+                    if let nextStart, nextStart - c.start >= 0.1 {
+                        updated.length = min(updated.length, nextStart - c.start)
+                        p.clips[i] = updated
+                    }
+                }
+            }
+        }
+    }
+
+    func setFadeSelected(in fadeIn: Double? = nil, out fadeOut: Double? = nil) {
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        change { p in
+            for i in p.clips.indices where ids.contains(p.clips[i].id) {
+                if let fadeIn { p.clips[i].fadeIn = fadeIn }
+                if let fadeOut { p.clips[i].fadeOut = fadeOut }
+            }
+        }
+    }
+
+    func setLabelColorSelected(_ color: String?) {
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        change { p in
+            for i in p.clips.indices where ids.contains(p.clips[i].id) {
+                p.clips[i].labelColor = color
+            }
+        }
+    }
+
+    func moveSelectedToTrack(_ track: Int) {
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        change { p in
+            p.tracks = max(p.tracks, track + 1)
+            let moving = p.clips.filter { ids.contains($0.id) }
+            p.clips.removeAll { ids.contains($0.id) }
+            for var c in moving.sorted(by: { $0.start < $1.start }) {
+                c.track = track
+                p.insert(c)
+            }
+        }
+    }
+
+    /// Detaches audio from a video clip into an independent audio-only clip and mutes the video clip.
+    func detachAudio(_ id: TrackClip.ID) {
+        guard let c = project.clips.first(where: { $0.id == id }), c.hasVideo else { return }
+        var audio = c
+        audio.id = UUID()
+        audio.hasVideo = false
+        audio.volume = c.volume > 0 ? c.volume : 1
+        audio.labelColor = "mint"
+        change { p in
+            if let i = p.clips.firstIndex(where: { $0.id == id }) { p.clips[i].volume = 0 }
+            p.insert(audio)
+        }
+        selection = [audio.id]
+    }
+
+    /// Splits a clip at the playhead and inserts a 2-second freeze-frame hold, shifting later clips on that track right.
+    func freezeFrame(_ id: TrackClip.ID, duration hold: Double = 2.0) {
+        guard let c = project.clips.first(where: { $0.id == id }), c.hasVideo else { return }
+        let at = (time > c.start + 0.05 && time < c.end - 0.05) ? time : c.start + c.length / 2
+        let srcAt = c.freeze ? c.sourceIn : c.sourceIn + (at - c.start) * max(0.1, c.speed)
+        var frozen = c
+        frozen.id = UUID()
+        frozen.start = at
+        frozen.sourceIn = min(srcAt, max(0, c.sourceDuration - 0.04))
+        frozen.length = hold
+        frozen.speed = 1
+        frozen.freeze = true
+        frozen.volume = 0
+        frozen.labelColor = "amber"
+        change { p in
+            // Shift clips after `at` on the same track to make room.
+            if let rightID = p.split(id, at: at) {
+                for i in p.clips.indices where p.clips[i].track == c.track && (p.clips[i].id == rightID || p.clips[i].start >= at - 1e-6 && p.clips[i].id != id) {
+                    p.clips[i].start += hold
+                }
+            } else {
+                for i in p.clips.indices where p.clips[i].track == c.track && p.clips[i].start >= c.end - 1e-6 {
+                    p.clips[i].start += hold
+                }
+                frozen.start = c.end
+            }
+            p.clips.append(frozen)
+        }
+        selection = [frozen.id]
+    }
+
+    /// Swaps the source file of a clip while keeping its timeline placement, track, PiP layout, speed, and fades.
+    func replaceClip(_ id: TrackClip.ID) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .audio]
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Replace"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            let asset = AVURLAsset(url: url)
+            guard let (duration, tracks) = try? await asset.load(.duration, .tracks), duration.seconds > 0 else { return }
+            let hasVideo = tracks.contains { $0.mediaType == .video }
+            var aspect = 16.0 / 9.0
+            if let v = tracks.first(where: { $0.mediaType == .video }),
+               let (natural, pt) = try? await v.load(.naturalSize, .preferredTransform) {
+                let box = CGRect(origin: .zero, size: natural).applying(pt)
+                if box.height > 0 { aspect = box.width / box.height }
+            }
+            change { p in
+                guard let i = p.clips.firstIndex(where: { $0.id == id }) else { return }
+                p.clips[i].path = url.path
+                p.clips[i].sourceDuration = duration.seconds
+                p.clips[i].hasVideo = hasVideo
+                p.clips[i].aspect = aspect
+                p.clips[i].sourceIn = min(p.clips[i].sourceIn, max(0, duration.seconds - 0.1))
+                let maxTimeline = (duration.seconds - p.clips[i].sourceIn) / max(0.1, p.clips[i].speed)
+                if !p.clips[i].freeze { p.clips[i].length = min(p.clips[i].length, max(0.1, maxTimeline)) }
+            }
+        }
+    }
+
+    /// Exports only the selected clip's time range using the saved export settings and reveals it in Finder.
+    func exportSelectedClip(_ id: TrackClip.ID) {
+        guard let c = project.clips.first(where: { $0.id == id }) else { return }
+        Task {
+            do {
+                let url = try await export(ExportSettings.saved, range: CMTimeRange(
+                    start: CMTime(seconds: c.start, preferredTimescale: 600),
+                    duration: CMTime(seconds: c.length, preferredTimescale: 600)), namePrefix: c.name)
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            } catch {
+                NSLog("Syncopate: clip export failed: %@", String(describing: error))
             }
         }
     }
@@ -455,7 +621,7 @@ final class ProjectEditor {
         var params: [Int: AVMutableAudioMixInputParameters] = [:]
 
         func put(_ src: AVAssetTrack, _ c: TrackClip, into t: AVMutableCompositionTrack) async throws -> Bool {
-            let want = CMTimeRange(start: sec(c.sourceIn), duration: sec(c.length))
+            let want = CMTimeRange(start: sec(c.sourceIn), duration: sec(c.sourceSpan))
             let r = want.intersection(try await src.load(.timeRange))
             guard r.duration > .zero else { return false }
             let end = t.segments.last?.timeMapping.target.end ?? .zero
@@ -463,10 +629,13 @@ final class ProjectEditor {
             let at = CMTimeMaximum(sec(c.start) + (r.start - want.start), end)
             if at > end { t.insertEmptyTimeRange(CMTimeRange(start: end, end: at)) }
             try t.insertTimeRange(r, of: src, at: at)
+            if c.freeze || abs(c.speed - 1.0) > 0.001 {
+                t.scaleTimeRange(CMTimeRange(start: at, duration: r.duration), toDuration: sec(c.length))
+            }
             return true
         }
 
-        for c in p.clips.sorted(by: { $0.start < $1.start }) {
+        for c in p.clips.filter(\.enabled).sorted(by: { $0.start < $1.start }) {
             let asset = AVURLAsset(url: URL(fileURLWithPath: c.path))
             sources.append(asset)
             if c.hasVideo, let v = try await asset.loadTracks(withMediaType: .video).first {
@@ -483,13 +652,24 @@ final class ProjectEditor {
                         .concatenating(CGAffineTransform(translationX: r.minX, y: r.minY))))
                 }
             }
-            if let a = try await asset.loadTracks(withMediaType: .audio).first,
+            if !c.freeze, let a = try await asset.loadTracks(withMediaType: .audio).first,
                let t = audioTracks[c.track] ?? comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
                 audioTracks[c.track] = t
                 if try await put(a, c, into: t) {
                     let param = params[c.track] ?? AVMutableAudioMixInputParameters(track: t)
                     params[c.track] = param
-                    param.setVolume(Float(c.volume), at: sec(c.start))
+                    let vol = Float(c.volume)
+                    if c.fadeIn > 0.01 {
+                        param.setVolumeRamp(fromStartVolume: 0, toEndVolume: vol,
+                                            timeRange: CMTimeRange(start: sec(c.start), duration: sec(min(c.fadeIn, c.length / 2))))
+                    } else {
+                        param.setVolume(vol, at: sec(c.start))
+                    }
+                    if c.fadeOut > 0.01 {
+                        let d = min(c.fadeOut, c.length / 2)
+                        param.setVolumeRamp(fromStartVolume: vol, toEndVolume: 0,
+                                            timeRange: CMTimeRange(start: sec(c.end - d), duration: sec(d)))
+                    }
                 }
             }
         }
@@ -514,6 +694,17 @@ final class ProjectEditor {
                     let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: t)
                     if let f = frames.first(where: { $0.clip.track == track && $0.clip.start <= mid && mid < $0.clip.end }) {
                         layer.setTransform(f.transform, at: a)
+                        let c = f.clip
+                        if c.fadeIn > 0.01 {
+                            let d = min(c.fadeIn, c.length / 2)
+                            layer.setOpacityRamp(fromStartOpacity: 0, toEndOpacity: 1,
+                                                 timeRange: CMTimeRange(start: sec(c.start), duration: sec(d)))
+                        }
+                        if c.fadeOut > 0.01 {
+                            let d = min(c.fadeOut, c.length / 2)
+                            layer.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0,
+                                                 timeRange: CMTimeRange(start: sec(c.end - d), duration: sec(d)))
+                        }
                     } else {
                         layer.setOpacity(0, at: a)
                     }
@@ -549,8 +740,8 @@ final class ProjectEditor {
         return r.cgImage
     }
 
-    /// Renders the timeline to ~/Movies/Syncopate Exports, rebuilt at the export size and frame rate.
-    func export(_ settings: ExportSettings) async throws -> URL {
+    /// Renders the timeline (or a selected sub-range) to ~/Movies/Syncopate Exports.
+    func export(_ settings: ExportSettings, range: CMTimeRange? = nil, namePrefix: String = "Edit") async throws -> URL {
         player.pause()
         exportProgress = 0
         defer { exportProgress = nil }
@@ -558,15 +749,16 @@ final class ProjectEditor {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let stamp = Date().formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)",
                                                timeZone: .current, calendar: .current))
-        let out = folder.appendingPathComponent("Edit \(stamp).\(settings.fileExtension)")
+        let out = folder.appendingPathComponent("\(namePrefix) \(stamp).\(settings.fileExtension)")
         let size = settings.size(landscape: project.landscape)
         let b = try await Self.build(project, size: size, fps: settings.fps)
         let project = project
         // Same view as the preview, rendered per frame, so the export matches what you watched.
         var overlay: (@MainActor @Sendable (Double) -> CGImage?)?
         if !project.captions.isEmpty { overlay = { @MainActor @Sendable t in Self.captionFrame(project, size: size, time: t) } }
+        let timeRange = range ?? CMTimeRange(start: .zero, duration: b.composition.duration)
         try await Exporter.render(b.composition, video: b.video, audio: b.audio,
-                                  timeRange: CMTimeRange(start: .zero, duration: b.composition.duration),
+                                  timeRange: timeRange,
                                   settings: settings, to: out, overlay: overlay) { [weak self] p in Task { @MainActor in self?.exportProgress = p } }
         return out
     }

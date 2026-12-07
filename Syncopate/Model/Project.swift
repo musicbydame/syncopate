@@ -24,8 +24,48 @@ struct TrackClip: Codable, Identifiable, Hashable, Sendable {
     var scale = 0.38
     /// PiP center, normalized, origin top-left.
     var x = 0.74, y = 0.78
+    /// Disabled clips stay on the timeline (dimmed) without rendering video or audio.
+    var enabled = true
+    /// Playback speed multiplier (0.5…2.0). `length` is always timeline duration.
+    var speed = 1.0
+    /// Optional freeze-frame hold (repeats the frame at `sourceIn` for `length`).
+    var freeze = false
+    /// Audio/video fade durations in seconds.
+    var fadeIn = 0.0
+    var fadeOut = 0.0
+    /// Optional timeline label color ("violet", "mint", "amber", "coral").
+    var labelColor: String?
+
+    init(id: UUID = UUID(), path: String, track: Int, start: Double, sourceIn: Double, length: Double,
+         sourceDuration: Double, hasVideo: Bool = true, aspect: Double = 16.0 / 9.0, volume: Double = 1.0,
+         fill: Bool = true, scale: Double = 0.38, x: Double = 0.74, y: Double = 0.78, enabled: Bool = true,
+         speed: Double = 1.0, freeze: Bool = false, fadeIn: Double = 0.0, fadeOut: Double = 0.0, labelColor: String? = nil) {
+        self.id = id; self.path = path; self.track = track; self.start = start; self.sourceIn = sourceIn
+        self.length = length; self.sourceDuration = sourceDuration; self.hasVideo = hasVideo; self.aspect = aspect
+        self.volume = volume; self.fill = fill; self.scale = scale; self.x = x; self.y = y
+        self.enabled = enabled; self.speed = speed; self.freeze = freeze; self.fadeIn = fadeIn
+        self.fadeOut = fadeOut; self.labelColor = labelColor
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func v<T: Decodable>(_ k: CodingKeys, _ d: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? d }
+        id = v(.id, UUID())
+        path = try c.decode(String.self, forKey: .path)
+        track = try c.decode(Int.self, forKey: .track)
+        start = try c.decode(Double.self, forKey: .start)
+        sourceIn = try c.decode(Double.self, forKey: .sourceIn)
+        length = try c.decode(Double.self, forKey: .length)
+        sourceDuration = try c.decode(Double.self, forKey: .sourceDuration)
+        hasVideo = v(.hasVideo, true); aspect = v(.aspect, 16.0 / 9.0); volume = v(.volume, 1.0)
+        fill = v(.fill, true); scale = v(.scale, 0.38); x = v(.x, 0.74); y = v(.y, 0.78)
+        enabled = v(.enabled, true); speed = v(.speed, 1.0); freeze = v(.freeze, false)
+        fadeIn = v(.fadeIn, 0.0); fadeOut = v(.fadeOut, 0.0); labelColor = v(.labelColor, nil)
+    }
 
     var end: Double { start + length }
+    /// Source media span consumed by this clip on the timeline.
+    var sourceSpan: Double { freeze ? min(0.04, max(0.01, sourceDuration - sourceIn)) : length * max(0.1, speed) }
 
     /// PiP center that tucks the frame into a corner (`cx`, `cy` are 0 or 1) with a 4% margin.
     func corner(_ cx: Double, _ cy: Double, canvas: CGSize) -> (x: Double, y: Double) {
@@ -103,7 +143,7 @@ struct Project: Codable, Hashable, Sendable {
         var right = c
         right.id = UUID()
         right.start = t
-        right.sourceIn = c.sourceIn + (t - c.start)
+        right.sourceIn = c.freeze ? c.sourceIn : c.sourceIn + (t - c.start) * max(0.1, c.speed)
         right.length = c.end - t
         clips[i].length = t - c.start
         clips.append(right)

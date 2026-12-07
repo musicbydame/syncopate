@@ -50,7 +50,19 @@ struct QueueRail: View {
                                     Divider()
                                     Button("Copy") { queue.copyToPasteboard(clip.id) }
                                     Button("Duplicate") { queue.duplicate(clip.id) }
+                                    Button("Copy Edits (FX, Style, Mix)") { queue.copyAttributes(clip.id) }
+                                    Button("Paste Edits") { queue.pasteAttributes(to: clip.id) }
+                                        .disabled(queue.copiedAttributes == nil)
+                                    Divider()
+                                    Button("Auto-Transcribe Captions") { queue.autoTranscribe(clip.id) }
                                     Button("Link Master Audio…") { queue.pickMaster(for: clip.id) }
+                                    Button("Re-Sync Audio") { queue.resync(clip.id) }
+                                    if clip.isLinked {
+                                        Button("Unlink Master") { queue.unlinkMaster(clip.id) }
+                                    }
+                                    if clip.analysis?.grid?.drop != nil {
+                                        Button("Snap Trim In to 4 Bars Before Drop") { queue.snapTrimBeforeDrop(clip.id) }
+                                    }
                                     Divider()
                                     Button("Reset All Edits") { queue.resetEdit(clip.id) }
                                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([clip.url]) }
