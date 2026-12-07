@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Right zone: clip card, then the context tabs. Hook and FX come back as tabs when they do something.
+/// Right zone: clip card, then the context tabs. Hook comes back as a tab when it does something.
 struct InspectorView: View {
-    enum Tab: String, CaseIterable { case audio = "Audio", captions = "Captions" }
+    enum Tab: String, CaseIterable { case audio = "Audio", captions = "Captions", fx = "FX" }
 
     @Environment(DropQueue.self) private var queue
     @State private var tab: Tab = .audio
@@ -21,6 +21,7 @@ struct InspectorView: View {
                 switch tab {
                 case .audio: audio
                 case .captions: captions
+                case .fx: fx
                 }
             }
             .padding(16)
@@ -70,6 +71,14 @@ struct InspectorView: View {
     @ViewBuilder private var captions: some View {
         if let clip = queue.selected {
             ScrollView { CaptionsInspectorView(clip: clip) }.scrollIndicators(.never)
+        } else {
+            note("Select a clip in the Drop Queue.")
+        }
+    }
+
+    @ViewBuilder private var fx: some View {
+        if let clip = queue.selected {
+            ScrollView { FXInspectorView(clip: clip) }.scrollIndicators(.never)
         } else {
             note("Select a clip in the Drop Queue.")
         }

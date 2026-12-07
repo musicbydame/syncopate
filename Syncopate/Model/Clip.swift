@@ -59,6 +59,9 @@ struct ClipEdit: Codable, Sendable, Hashable {
     var captionSize = 1.0
     /// Optional acapella/vocal stem, aligned like the master; transcribed instead of the full mix.
     var vocalPath: String?
+    var fx: Set<FX> = []
+    /// Beat FX only kick in at the drop (when one is detected), so the intro stays clean.
+    var fxFromDrop = true
 
     init() {}
 
@@ -71,6 +74,7 @@ struct ClipEdit: Codable, Sendable, Hashable {
         captions = v(.captions, captions); captionStyle = v(.captionStyle, captionStyle)
         captionPosition = v(.captionPosition, captionPosition); captionSize = v(.captionSize, captionSize)
         vocalPath = v(.vocalPath, vocalPath)
+        fx = v(.fx, fx); fxFromDrop = v(.fxFromDrop, fxFromDrop)
     }
 }
 

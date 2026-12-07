@@ -16,7 +16,7 @@ final class Playback {
     private(set) var clip: Clip?
     private(set) var monitor: Monitor = .master
     private(set) var looping = false
-    private(set) var fxBypass = false  // read by the Phase 3 compositor
+    private(set) var fxBypass = false
     private(set) var hud: String?
     /// 0…1 while an export runs.
     private(set) var exportProgress: Double?
@@ -31,6 +31,9 @@ final class Playback {
     @ObservationIgnored private var hudTask: Task<Void, Never>?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
+    /// What the preview compositor renders; read on AVFoundation's render queue, so toggles apply without a reload.
+    @ObservationIgnored private let fxState = FXState()
+    @ObservationIgnored private var fxVideo: AVVideoComposition?
 
     init() {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] t in
@@ -61,6 +64,7 @@ final class Playback {
         }
         let a = clip.analysis
         let key = [clip.url.path, a?.masterPath ?? "-", "\(a?.offset ?? 0)", "\(clip.edit.nudge)", a?.cameraFiltered ?? "-"].joined(separator: "|")
+        syncFX()
         guard key != compositionKey || player.items().isEmpty else { return applyMix() }
 
         let sameClip = previous?.id == clip.id
@@ -74,6 +78,13 @@ final class Playback {
         }
         guard self.clip?.id == clip.id else { return }  // superseded by a newer selection
         (composition, tracks) = comp
+        let state = fxState
+        nonisolated(unsafe) let built = comp.0  // never mutated after build, as in export()
+        fxVideo = try? await AVMutableVideoComposition.videoComposition(with: built) { request in
+            let (fx, timing) = state.get()
+            request.finish(with: FX.render(request.sourceImage, t: request.compositionTime.seconds, fx: fx, timing: timing), context: nil)
+        }
+        guard self.clip?.id == clip.id else { return }
         compositionKey = key
         lastVolumes = [:]
         reloadItem(at: resumeAt, play: resume)
@@ -119,6 +130,7 @@ final class Playback {
         guard let composition else { return nil }
         let item = AVPlayerItem(asset: composition)
         item.audioMix = mix(end: end, switchAt: switchAt)
+        item.videoComposition = fxVideo
         item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600)
         return item
     }
@@ -214,16 +226,18 @@ final class Playback {
 
         let size = CGSize(width: 1080, height: 1920)
         let edit = clip.edit
+        let timing = Self.fxTiming(clip)
         let video = try await AVMutableVideoComposition.videoComposition(with: composition) { request in
             // sourceImage already has the track's rotation applied, origin at zero.
             let e = request.sourceImage.extent
             let s = max(size.width / e.width, size.height / e.height)
-            let fill = request.sourceImage
+            let cropped = request.sourceImage
                 .transformed(by: CGAffineTransform(scaleX: s, y: s))
                 .transformed(by: CGAffineTransform(translationX: (size.width - e.width * s) / 2, y: (size.height - e.height * s) / 2))
                 .cropped(to: CGRect(origin: .zero, size: size))
-            guard !edit.captions.isEmpty else { return request.finish(with: fill, context: nil) }
             let t = request.compositionTime.seconds  // composition time == clip time
+            let fill = FX.render(cropped, t: t, fx: edit.fx, timing: timing)
+            guard !edit.captions.isEmpty else { return request.finish(with: fill, context: nil) }
             nonisolated(unsafe) let request = request
             // CaptionOverlay is a pure function of time, so rendering it per frame matches the preview exactly.
             Task { @MainActor in
@@ -299,6 +313,19 @@ final class Playback {
     func toggleFX() {
         fxBypass.toggle()
         flash(fxBypass ? "FX bypassed" : "FX on")
+        syncFX()
+    }
+
+    nonisolated static func fxTiming(_ clip: Clip) -> FX.Timing {
+        FX.Timing(beats: clip.analysis?.grid?.beats ?? [], drop: clip.analysis?.grid?.drop, fromDrop: clip.edit.fxFromDrop)
+    }
+
+    /// Pushes the clip's FX to the preview compositor; a paused frame is re-rendered by seeking in place.
+    private func syncFX() {
+        let fx = fxBypass ? [] : clip?.edit.fx ?? []
+        let timing = clip.map(Self.fxTiming) ?? FX.Timing(beats: [], drop: nil, fromDrop: true)
+        guard fxState.set(fx, timing), !isPlaying, composition != nil else { return }
+        seek(time)
     }
 
     private func flash(_ text: String) {
@@ -309,5 +336,24 @@ final class Playback {
             guard !Task.isCancelled else { return }
             withAnimation(Theme.Motion.enter) { hud = nil }
         }
+    }
+}
+
+/// Lock-guarded FX settings shared with the preview compositor's render queue.
+private final class FXState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fx: Set<FX> = []
+    private var timing = FX.Timing(beats: [], drop: nil, fromDrop: true)
+    private var key = ""
+
+    func get() -> (Set<FX>, FX.Timing) { lock.lock(); defer { lock.unlock() }; return (fx, timing) }
+
+    /// Returns whether anything changed.
+    func set(_ fx: Set<FX>, _ timing: FX.Timing) -> Bool {
+        let k = "\(fx.map(\.rawValue).sorted())|\(timing.beats.count)|\(timing.beats.first ?? 0)|\(timing.drop ?? -1)|\(timing.fromDrop)"
+        lock.lock(); defer { lock.unlock() }
+        guard k != key else { return false }
+        (self.fx, self.timing, key) = (fx, timing, k)
+        return true
     }
 }
