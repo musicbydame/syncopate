@@ -121,7 +121,10 @@ final class DropQueue {
         if let p = pendingSelect, present.contains(p) {
             selection = p
             pendingSelect = nil
-        } else if selection.map({ !present.contains($0) }) ?? true { selection = clips.first?.id }
+        } else if selection.map({ !present.contains($0) }) ?? true {
+            // Fresh start: nothing opens on its own; a clip opens when picked in the rail or newly dropped.
+            selection = UserDefaults.standard.bool(forKey: Prefs.startFresh) ? nil : clips.first?.id
+        }
         for clip in clips where clip.thumb == nil && !indexing.contains(clip.url) {
             indexing.insert(clip.url)
             Task { await index(clip.url) }

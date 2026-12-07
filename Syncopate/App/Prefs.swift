@@ -7,6 +7,8 @@ enum Prefs {
     static let mastersFolder = "mastersFolder"
     static let autoProcess = "autoProcess"
     static let proxyCache = "proxyCache"
+    /// true: open with nothing selected (clips, their linked audio and edits stay in the rail); false: reopen the newest clip.
+    static let startFresh = "startFresh"
 
     // Audio & Sync
     static let syncConfidence = "syncConfidence"

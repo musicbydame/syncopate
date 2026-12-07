@@ -14,6 +14,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.mastersFolder) private var mastersFolder = Prefs.defaultMastersFolder
     @AppStorage(Prefs.autoProcess) private var autoProcess = true
     @AppStorage(Prefs.proxyCache) private var proxyCache = Prefs.defaultProxyCache
+    @AppStorage(Prefs.startFresh) private var startFresh = false
     // Audio & Sync
     @AppStorage(Prefs.syncConfidence) private var syncConfidence = Prefs.defaultSyncConfidence
     @AppStorage(Prefs.studioBlend) private var studioBlend = 0.0
@@ -63,6 +64,7 @@ struct SettingsView: View {
         folderRow("Masters / Bounces", $mastersFolder)
         folderRow("Proxy & thumbnail cache", $proxyCache)
         toggle("Auto-process new drops", $autoProcess)
+        toggle("Start fresh on launch", $startFresh)
     }
 
     @ViewBuilder private var audio: some View {
