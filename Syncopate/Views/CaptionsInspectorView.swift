@@ -16,6 +16,7 @@ struct CaptionsInspectorView: View {
     @State private var error: String?
     @State private var stemTargeted = false
     @State private var lyrics: String?
+    @State private var lyricsInput = ""
     @FocusState private var focused: CaptionLine.ID?
 
     private var edit: ClipEdit { clip.edit }
@@ -94,25 +95,33 @@ struct CaptionsInspectorView: View {
     private var songTitle: String { URL(fileURLWithPath: lyricsKey).deletingPathExtension().lastPathComponent }
 
     private var lyricsCard: some View {
-        let count = lyrics.map { Set(Lyrics.words($0).map(\.line)).count } ?? 0
+        let lines = lyrics.map { Lyrics.words($0) } ?? []
+        let firstLine = lines.prefix { $0.line == lines.first?.line }.map(\.text).joined(separator: " ")
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Image(systemName: "music.note.list").foregroundStyle(lyrics == nil ? Theme.muted : Theme.music)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(lyrics == nil ? "No lyrics linked" : "Lyrics linked").font(Theme.Fonts.medium(13.5)).foregroundStyle(Theme.slate)
-                    Text(lyrics == nil ? "Link Genius for the exact words" : "\(count) lines · captions use these exact words")
-                        .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
+                    Text(lyrics == nil ? "No lyrics linked" : "Lyrics linked · \(Set(lines.map(\.line)).count) lines")
+                        .font(Theme.Fonts.medium(13.5)).foregroundStyle(Theme.slate)
+                    Text(lyrics == nil ? "Link Genius for the exact words" : "“\(firstLine)…”")
+                        .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
                 }
                 Spacer(minLength: 4)
                 if lyrics != nil { MiniPillButton(title: "Remove") { setLyrics(nil) } }
             }
             HStack(spacing: 6) {
-                MiniPillButton(title: "Find on Genius") { NSWorkspace.shared.open(Genius.searchURL(songTitle)) }
-                MiniPillButton(title: "Paste link or lyrics") { pasteLyrics() }.disabled(job != nil)
+                TextField("Paste a Genius link or the lyrics", text: $lyricsInput, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(1...4)
+                    .font(Theme.Fonts.body(12))
+                    .onSubmit { linkLyrics() }
+                MiniPillButton(title: "Link") { linkLyrics() }
+                    .disabled(job != nil || lyricsInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            Text("Copy the song's Genius link (or the lyrics), then Paste. Shared by every clip of this master.")
-                .font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text("Shared by every clip of this master.").font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
+                Spacer()
+                MiniPillButton(title: "Find on Genius") { NSWorkspace.shared.open(Genius.searchURL(songTitle)) }
+            }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.surface2))
@@ -126,14 +135,13 @@ struct CaptionsInspectorView: View {
         lyrics = text
     }
 
-    /// A Genius link is fetched; any other multi-word text is taken as the lyrics. Then captions are redone with them.
-    private func pasteLyrics() {
+    /// A Genius link is fetched; anything else of a few words is taken as the lyrics. Then captions are redone with them.
+    private func linkLyrics() {
         error = nil
-        guard let s = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else {
-            error = "Copy a Genius link or the lyrics first."
-            return
-        }
+        let s = lyricsInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return }
         if Genius.isLink(s) {
+            job?.cancel()
             job = Task {
                 jobLabel = "Reading lyrics from Genius…"
                 jobProgress = 0
@@ -141,26 +149,31 @@ struct CaptionsInspectorView: View {
                     let text = try await Genius.lyrics(s)
                     job = nil
                     setLyrics(text)
+                    lyricsInput = ""
                     transcribe()
                 } catch {
                     job = nil
                     if !(error is CancellationError) { self.error = error.localizedDescription }
                 }
             }
+        } else if s.hasPrefix("http") {
+            error = "That's not a Genius link. Paste a genius.com lyrics page, or the lyrics text."
         } else if Lyrics.words(s).count >= 4 {
             setLyrics(s)
+            lyricsInput = ""
             transcribe()
         } else {
-            error = "That doesn't look like a Genius link or lyrics."
+            error = "Paste a Genius link or the full lyrics."
         }
     }
 
     private func transcribe() {
+        job?.cancel()  // a second run alongside the first fought over the result and the progress bar
         error = nil
         let id = clip.id, clip = clip, m = model
         let words = dictionary.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         job = Task {
-            defer { job = nil }
+            defer { if !Task.isCancelled { job = nil } }  // a cancelled run must not clear its replacement
             do {
                 let result: [CaptionWord]
                 if #available(macOS 26, *) {

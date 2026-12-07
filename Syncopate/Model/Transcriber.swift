@@ -127,7 +127,7 @@ enum Transcriber {
                                    status: @escaping @Sendable (String, Double) -> Void) async throws -> [CaptionWord] {
         guard let duration = clip.duration else { throw Failure.noAudio }
         let src = source(for: clip)
-        let rate = 16000.0
+        let rate = 48000.0  // 16 kHz through AVAssetReader made results vary run to run on sung vocals; 48 kHz is stable
         let all = try await AudioSyncEngine.readMono(src.url, sampleRate: rate, upTo: src.offset + duration)
         let pcm = AudioSyncEngine.segment(all, start: Int((src.offset * rate).rounded()), count: Int(duration * rate))
         guard pcm.contains(where: { abs($0) > 1e-4 }) else { throw Failure.noAudio }
