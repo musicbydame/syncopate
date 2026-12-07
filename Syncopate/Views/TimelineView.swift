@@ -208,7 +208,7 @@ struct TimelineView: View {
                     Button("Reset All Edits") { queue.resetEdit(clip.id) }
                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([clip.url]) }
                     Divider()
-                    Button("Move to Trash", role: .destructive) { queue.trash(clip.id) }
+                    Button("Remove from Timeline", role: .destructive) { queue.clearFromTimeline() }
                 }
             }
         } else {

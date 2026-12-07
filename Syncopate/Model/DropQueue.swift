@@ -17,6 +17,8 @@ final class DropQueue {
     private(set) var copiedAttributes: ClipEdit?
     private var stream: FSEventStreamRef?
     private var indexing: Set<URL> = []
+    /// Clips removed from the queue UI this session (source files on disk are never deleted).
+    private var dismissed: Set<URL> = []
     /// Masters dropped together with a video: linked instead of auto-matched once the copy is indexed.
     private var pendingMasters: [URL: URL] = [:]
     private var pendingSelect: URL?
@@ -113,6 +115,7 @@ final class DropQueue {
             at: folder, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles])) ?? [])
             .filter { Self.videoExtensions.contains($0.pathExtension.lowercased()) }
             .map(\.standardizedFileURL)
+            .filter { !dismissed.contains($0) }
         let present = Set(found)
         withAnimation(Theme.Motion.enter) {
             clips.removeAll { !present.contains($0.url) }
@@ -262,14 +265,18 @@ final class DropQueue {
         if panel.runModal() == .OK, let url = panel.url { link(master: url, to: id) }
     }
 
-    /// Moves a clip in the Drop Folder to Finder Trash (reversible) and removes it from the queue.
-    func trash(_ id: Clip.ID) {
-        guard let clip = clips.first(where: { $0.id == id }) else { return }
-        try? FileManager.default.trashItem(at: clip.url, resultingItemURL: nil)
+    /// Removes a clip from the Drop Queue UI without touching the file on disk.
+    func removeFromQueue(_ id: Clip.ID) {
+        dismissed.insert(id)
         withAnimation(Theme.Motion.short) {
             clips.removeAll { $0.id == id }
-            if selection == id { selection = clips.first?.id }
+            if selection == id { selection = nil }
         }
+    }
+
+    /// Clears the active clip from the Sync timeline/stage without removing it from the Drop Queue or disk.
+    func clearFromTimeline() {
+        withAnimation(Theme.Motion.short) { selection = nil }
     }
 
     func copyAttributes(_ id: Clip.ID) {
