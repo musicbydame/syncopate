@@ -27,6 +27,7 @@ final class Playback {
     @ObservationIgnored private var compositionKey: String?
     @ObservationIgnored private var tracks: (master: CMPersistentTrackID?, hpf: CMPersistentTrackID?, camera: CMPersistentTrackID?)
     @ObservationIgnored private var lastVolumes: [CMPersistentTrackID: Float] = [:]
+    @ObservationIgnored private var mixedTrim: [Double] = []
     @ObservationIgnored private var looper: AVPlayerLooper?
     @ObservationIgnored private var hudTask: Task<Void, Never>?
     @ObservationIgnored private var timeObserver: Any?
@@ -136,6 +137,7 @@ final class Playback {
     }
 
     private func reloadItem(at t: Double, play: Bool) {
+        mixedTrim = [trimIn, trimOut]
         stopLooper()
         player.removeAllItems()
         if looping {
@@ -201,6 +203,10 @@ final class Playback {
 
     private func applyMix() {
         guard composition != nil else { return }
+        // Caption/FX edits leave the audio alone; re-mixing them rebuilt the loop and jumped the playhead.
+        let trim = [trimIn, trimOut]
+        guard targetVolumes() != lastVolumes || trim != mixedTrim else { return }
+        mixedTrim = trim
         if looping { return reloadItem(at: time, play: isPlaying) }
         guard let item = player.currentItem else { return }
         item.audioMix = mix(end: trimOut, switchAt: time + 0.03)

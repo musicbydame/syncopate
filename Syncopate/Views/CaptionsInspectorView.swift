@@ -276,41 +276,9 @@ struct CaptionsInspectorView: View {
                     .font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(edit.captions) { line in lineRow(line) }
+            ForEach(edit.captions) { line in LineRow(line: line, focused: $focused, replace: replace, remove: remove) }
         }
         .animation(Theme.Motion.short, value: edit.captions.map(\.id))
-    }
-
-    private func lineRow(_ line: CaptionLine) -> some View {
-        let live = playback.time >= line.start && playback.time < line.end
-        let open = focused == line.id
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Button { playback.seek(line.start) } label: {
-                    Text(String(format: "%.2f", line.start)).font(Theme.Fonts.mono(11.5, weight: .medium))
-                        .foregroundStyle(live ? Theme.accent : Theme.muted).frame(width: 40, alignment: .leading)
-                }
-                .buttonStyle(.plain).help("Jump to this line")
-                LineField(line: line, focused: $focused) { replace($0) }
-                Button { remove(line) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
-                    .buttonStyle(.plain).foregroundStyle(Theme.faint).help("Delete line")
-            }
-            if open {
-                HStack(spacing: 6) {
-                    MiniPillButton(title: "Start here") { replace(line.retimed(start: playback.time, end: max(playback.time + 0.1, line.end))) }
-                    MiniPillButton(title: "End here") { replace(line.retimed(start: line.start, end: playback.time)) }
-                        .disabled(playback.time <= line.start)
-                    Spacer()
-                    Text(String(format: "%.2fs", line.end - line.start)).font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.faint)
-                }
-                .transition(.opacity)
-            }
-        }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(live || open ? Theme.surface2 : .clear))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(open ? Theme.line2 : Theme.line.opacity(live ? 1 : 0)))
-        .animation(Theme.Motion.micro, value: live)
-        .animation(Theme.Motion.short, value: open)
     }
 
     private func replace(_ line: CaptionLine) {
@@ -380,7 +348,48 @@ private struct StyleTile: View {
         CaptionOverlay(lines: [Self.sample], style: style, position: .middle, size: 0.95, time: t)
             .frame(width: 260, height: 462)
             .scaleEffect(0.36)
-            .frame(height: 46)
+            .frame(width: 260 * 0.36, height: 46)  // scaleEffect keeps the 260 pt layout width, which overflowed the grid cell
+    }
+}
+
+/// Its own view so only the rows, not the whole Captions tab, redraw with the playhead.
+private struct LineRow: View {
+    @Environment(Playback.self) private var playback
+    var line: CaptionLine
+    var focused: FocusState<CaptionLine.ID?>.Binding
+    var replace: (CaptionLine) -> Void
+    var remove: (CaptionLine) -> Void
+
+    var body: some View {
+        let live = playback.time >= line.start && playback.time < line.end
+        let open = focused.wrappedValue == line.id
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button { playback.seek(line.start) } label: {
+                    Text(String(format: "%.2f", line.start)).font(Theme.Fonts.mono(11.5, weight: .medium))
+                        .foregroundStyle(live ? Theme.accent : Theme.muted).frame(width: 40, alignment: .leading)
+                }
+                .buttonStyle(.plain).help("Jump to this line")
+                LineField(line: line, focused: focused) { replace($0) }
+                Button { remove(line) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
+                    .buttonStyle(.plain).foregroundStyle(Theme.faint).help("Delete line")
+            }
+            if open {
+                HStack(spacing: 6) {
+                    MiniPillButton(title: "Start here") { replace(line.retimed(start: playback.time, end: max(playback.time + 0.1, line.end))) }
+                    MiniPillButton(title: "End here") { replace(line.retimed(start: line.start, end: playback.time)) }
+                        .disabled(playback.time <= line.start)
+                    Spacer()
+                    Text(String(format: "%.2fs", line.end - line.start)).font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.faint)
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(live || open ? Theme.surface2 : .clear))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(open ? Theme.line2 : Theme.line.opacity(live ? 1 : 0)))
+        .animation(Theme.Motion.micro, value: live)
+        .animation(Theme.Motion.short, value: open)
     }
 }
 
