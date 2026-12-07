@@ -219,3 +219,116 @@ enum Captions {
         return words
     }
 }
+
+/// Known-correct lyrics (Genius or pasted) laid onto the recognizer's timing. The recognizer gets the timing
+/// right and many words wrong; aligning its words to the real lyrics keeps the timing and swaps in the real words.
+enum Lyrics {
+    /// Lyric text → words with their line number. `[Chorus]`-style headers and blank lines are dropped.
+    static func words(_ text: String) -> [(text: String, line: Int)] {
+        text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !($0.hasPrefix("[") && $0.hasSuffix("]")) }
+            .enumerated()
+            .flatMap { i, l in l.split(whereSeparator: \.isWhitespace).map { (String($0), i) } }
+    }
+
+    static func norm(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+
+    /// 1 for the same word, toward 0 as the edit distance grows ("flown" vs "flower" ≈ 0.67).
+    static func similarity(_ a: String, _ b: String) -> Double {
+        let a = Array(a), b = Array(b)
+        guard !a.isEmpty, !b.isEmpty else { return a.isEmpty && b.isEmpty ? 1 : 0 }
+        var row = Array(0...b.count)
+        for i in 1...a.count {
+            var prev = row[0]
+            row[0] = i
+            for j in 1...b.count {
+                let cur = row[j]
+                row[j] = min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] == b[j - 1] ? 0 : 1))
+                prev = cur
+            }
+        }
+        return 1 - Double(row[b.count]) / Double(max(a.count, b.count))
+    }
+
+    /// Caption lines in the lyrics' words and line breaks, timed by the heard words; nil when too little matches.
+    static func align(_ heard: [CaptionWord], to text: String) -> [CaptionLine]? {
+        let lyr = words(text)
+        let h = heard.map { norm($0.text) }, l = lyr.map { norm($0.text) }
+        let m = h.count, n = l.count
+        guard m > 0, n > 0 else { return nil }
+        // Semi-global alignment: the clip is a slice of the song, so skipping lyrics before and after is free.
+        let skipHeard = -1.0, skipLyric = -0.6
+        // Short words need to be closer: "day"/"away" and "all"/"walk" are 50% alike and mean nothing.
+        func same(_ i: Int, _ j: Int) -> Bool { similarity(h[i], l[j]) >= (max(h[i].count, l[j].count) <= 4 ? 0.67 : 0.5) }
+        func score(_ i: Int, _ j: Int) -> Double { same(i, j) ? 2 * similarity(h[i], l[j]) : -1 }
+        var dp = Array(repeating: Array(repeating: 0.0, count: n + 1), count: m + 1)
+        for i in 1...m { dp[i][0] = Double(i) * skipHeard }
+        for i in 1...m {
+            for j in 1...n {
+                dp[i][j] = max(dp[i - 1][j - 1] + score(i - 1, j - 1), dp[i - 1][j] + skipHeard, dp[i][j - 1] + skipLyric)
+            }
+        }
+        var j = (0...n).max { dp[m][$0] < dp[m][$1] }!, i = m
+        var match: [Int: Int] = [:]  // lyric index → heard index
+        while i > 0, j > 0 {
+            if dp[i][j] == dp[i - 1][j - 1] + score(i - 1, j - 1) {
+                if same(i - 1, j - 1) { match[j - 1] = i - 1 }
+                i -= 1; j -= 1
+            } else if dp[i][j] == dp[i - 1][j] + skipHeard { i -= 1 } else { j -= 1 }
+        }
+        guard match.count >= max(2, m / 4), let first = match.keys.min(), let last = match.keys.max() else { return nil }
+
+        // Matched words take the heard timing; the lyric words between two matches share the time between them.
+        var out: [CaptionWord] = []
+        var k = first
+        while k <= last {
+            let a = heard[match[k]!]
+            out.append(CaptionWord(text: lyr[k].text, start: a.start, end: a.end))
+            var next = k + 1
+            while next <= last, match[next] == nil { next += 1 }
+            if next > k + 1, next <= last {
+                let run = (k + 1..<next).map { lyr[$0].text }, b = heard[match[next]!]
+                if b.start - a.end >= 0.12 * Double(run.count) {
+                    out += Captions.spread(run, from: a.end, to: b.start)
+                } else {
+                    out.removeLast()
+                    out += Captions.spread([lyr[k].text] + run, from: a.start, to: b.start)
+                }
+            }
+            k = next
+        }
+
+        // Vocal heard after the last solid match: finish that lyric line, then add whole lines at the pace sung so far.
+        var end = last
+        if let lastHeard = match[last], lastHeard < m - 1 {
+            let from = heard[lastHeard].end, to = heard[m - 1].end
+            let rate = Double(last - first + 1) / max(from - heard[match[first]!].start, 0.5)
+            let budget = Int((to - from) * rate)
+            while end + 1 < n, lyr[end + 1].line == lyr[last].line { end += 1 }
+            while end + 1 < n {
+                let len = lyr[(end + 1)...].prefix { $0.line == lyr[end + 1].line }.count
+                if end - last + len > budget + len / 2 { break }
+                end += len
+            }
+            if end > last { out += Captions.spread(lyr[(last + 1)...end].map(\.text), from: from, to: to) }
+        }
+
+        // One caption per lyric line; long lines split evenly, and a held gap inside a line breaks it too.
+        var lines: [CaptionLine] = []
+        var idx = 0
+        for (_, group) in Dictionary(grouping: (first...end).map { lyr[$0].line }.enumerated(), by: \.element).sorted(by: { $0.key < $1.key }) {
+            let ws = Array(out[idx..<idx + group.count])
+            idx += group.count
+            var cur: [CaptionWord] = []
+            let chunks = Int(ceil(Double(ws.count) / 5)), size = Int(ceil(Double(ws.count) / Double(chunks)))
+            for w in ws {
+                if let prev = cur.last, cur.count >= size || w.start - prev.end > 1.0 {
+                    lines.append(CaptionLine(words: cur)); cur = []
+                }
+                cur.append(w)
+            }
+            if !cur.isEmpty { lines.append(CaptionLine(words: cur)) }
+        }
+        return lines
+    }
+}

@@ -21,6 +21,8 @@ enum Prefs {
     static let whisperModel = "whisperModel"
     static let captionPreset = "captionPreset"
     static let dictionary = "dictionary"
+    /// [master path (or clip path): lyrics text], so every clip of a song shares its linked lyrics.
+    static let lyrics = "lyrics"
 
     // Hooks & AI
     static let hookEngine = "hookEngine"

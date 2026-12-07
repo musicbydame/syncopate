@@ -76,3 +76,15 @@ private func w(_ t: String, _ s: Double, _ e: Double) -> CaptionWord { CaptionWo
     let words = ["never", "fought", "to", "play."].enumerated().map { w($1, Double($0) * 0.3, Double($0) * 0.3 + 0.3) }
     #expect(Captions.group(words).map(\.text) == ["never fought to play."])
 }
+
+@Test func lyricsReplaceMisheardWordsAndKeepTiming() {
+    let text = "[Intro]\nSomething before this\n\n[Chorus]\nOnly love, never hesitate\nHold the flower all day\n[Outro]\nAfter the clip"
+    // Recognizer: one wrong word ("flown"), one missed ("the"), one extra ("um").
+    let heard = [w("only", 1, 1.3), w("love,", 1.3, 1.8), w("never", 1.9, 2.1), w("hesitate.", 2.1, 3),
+                 w("um", 3.1, 3.2), w("hold", 3.5, 3.8), w("flown", 4.2, 4.6), w("all", 4.6, 4.9), w("day", 4.9, 5.5)]
+    let lines = Lyrics.align(heard, to: text)!
+    #expect(lines.map(\.text) == ["Only love, never hesitate", "Hold the flower all day"])
+    #expect(lines[0].start == 1 && lines[1].words[2].start == 4.2)
+    #expect(lines[1].words[1].start >= 3.8 && lines[1].words[1].end <= 4.2)  // "the" fills the gap
+    #expect(Lyrics.align([w("totally", 0, 1), w("unrelated", 1, 2)], to: text) == nil)
+}

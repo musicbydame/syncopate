@@ -15,6 +15,7 @@ struct CaptionsInspectorView: View {
     @State private var jobProgress = 0.0
     @State private var error: String?
     @State private var stemTargeted = false
+    @State private var lyrics: String?
     @FocusState private var focused: CaptionLine.ID?
 
     private var edit: ClipEdit { clip.edit }
@@ -24,11 +25,13 @@ struct CaptionsInspectorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             sourceCard
+            lyricsCard
             styleGroup
             layoutGroup
             linesGroup
         }
         .onChange(of: focused) { _, f in playback.typing = f != nil }
+        .onChange(of: lyricsKey, initial: true) { _, k in lyrics = (UserDefaults.standard.dictionary(forKey: Prefs.lyrics) as? [String: String])?[k] }
         .onDisappear { playback.typing = false }
     }
 
@@ -85,6 +88,73 @@ struct CaptionsInspectorView: View {
         .help(clip.isLinked ? "A vocal stem bounced from the same session lines up with the master." : "Link a master first: the stem is placed at the master's offset.")
     }
 
+    // MARK: Lyrics
+
+    private var lyricsKey: String { clip.analysis?.masterPath ?? clip.url.path }
+    private var songTitle: String { URL(fileURLWithPath: lyricsKey).deletingPathExtension().lastPathComponent }
+
+    private var lyricsCard: some View {
+        let count = lyrics.map { Set(Lyrics.words($0).map(\.line)).count } ?? 0
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "music.note.list").foregroundStyle(lyrics == nil ? Theme.muted : Theme.music)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(lyrics == nil ? "No lyrics linked" : "Lyrics linked").font(Theme.Fonts.medium(13.5)).foregroundStyle(Theme.slate)
+                    Text(lyrics == nil ? "Link Genius for the exact words" : "\(count) lines · captions use these exact words")
+                        .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
+                }
+                Spacer(minLength: 4)
+                if lyrics != nil { MiniPillButton(title: "Remove") { setLyrics(nil) } }
+            }
+            HStack(spacing: 6) {
+                MiniPillButton(title: "Find on Genius") { NSWorkspace.shared.open(Genius.searchURL(songTitle)) }
+                MiniPillButton(title: "Paste link or lyrics") { pasteLyrics() }.disabled(job != nil)
+            }
+            Text("Copy the song's Genius link (or the lyrics), then Paste. Shared by every clip of this master.")
+                .font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.surface2))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line))
+    }
+
+    private func setLyrics(_ text: String?) {
+        var all = UserDefaults.standard.dictionary(forKey: Prefs.lyrics) as? [String: String] ?? [:]
+        all[lyricsKey] = text
+        UserDefaults.standard.set(all, forKey: Prefs.lyrics)
+        lyrics = text
+    }
+
+    /// A Genius link is fetched; any other multi-word text is taken as the lyrics. Then captions are redone with them.
+    private func pasteLyrics() {
+        error = nil
+        guard let s = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else {
+            error = "Copy a Genius link or the lyrics first."
+            return
+        }
+        if Genius.isLink(s) {
+            job = Task {
+                jobLabel = "Reading lyrics from Genius…"
+                jobProgress = 0
+                do {
+                    let text = try await Genius.lyrics(s)
+                    job = nil
+                    setLyrics(text)
+                    transcribe()
+                } catch {
+                    job = nil
+                    if !(error is CancellationError) { self.error = error.localizedDescription }
+                }
+            }
+        } else if Lyrics.words(s).count >= 4 {
+            setLyrics(s)
+            transcribe()
+        } else {
+            error = "That doesn't look like a Genius link or lyrics."
+        }
+    }
+
     private func transcribe() {
         error = nil
         let id = clip.id, clip = clip, m = model
@@ -115,9 +185,11 @@ struct CaptionsInspectorView: View {
                     }
                 }
                 guard !Task.isCancelled else { return }
-                let lines = Captions.group(result)
+                let aligned = lyrics.flatMap { Lyrics.align(result, to: $0) }
+                let lines = aligned ?? Captions.group(result)
                 withAnimation(Theme.Motion.enter) { queue.updateEdit(id) { $0.captions = lines } }
                 if lines.isEmpty { error = "No vocals found. Add lines by hand below." }
+                else if lyrics != nil, aligned == nil { error = "The linked lyrics didn't match what's sung in this clip, so these are the heard words." }
             } catch is CancellationError {
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
