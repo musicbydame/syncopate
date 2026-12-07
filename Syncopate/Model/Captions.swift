@@ -104,7 +104,10 @@ enum Captions {
                 let phraseEnd = last.text.last.map { ".,!?;:".contains($0) } ?? false
                 // whisper capitalises a new phrase even without punctuation; "I", "I'm" don't count.
                 let phraseStart = w.text.first?.isUppercase == true && w.text != "I" && !w.text.hasPrefix("I'")
-                if w.start - last.end > maxGap || phraseEnd || phraseStart || chars > maxChars || cur.count >= maxWords {
+                // A word that closes the phrase may run one past the length limits rather than sit alone on the next line.
+                let closes = w.text.last.map { ".,!?;:".contains($0) } ?? false
+                let long = closes ? chars > maxChars + 8 || cur.count > maxWords : chars > maxChars || cur.count >= maxWords
+                if w.start - last.end > maxGap || phraseEnd || phraseStart || long {
                     lines.append(CaptionLine(words: cur))
                     cur = []
                 }

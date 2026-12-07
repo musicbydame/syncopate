@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Full-width 3-track timeline: Video (filmstrip + trim) · Master (waveform, beat grid, drop) · Overlay (reserved).
+/// Full-width 3-track timeline: Video (filmstrip + trim) · Master (waveform, beat grid, drop) · Captions (editable sections).
 struct TimelineView: View {
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
@@ -9,9 +9,10 @@ struct TimelineView: View {
     var clip: Clip?
 
     @State private var lastSnap: Double?
+    @State private var editingCaption: CaptionLine.ID?
     private let headerWidth: CGFloat = 132
     private let rulerHeight: CGFloat = 44
-    private let lanes: [(id: String, name: String)] = [("V1", "Video"), ("A1", "Master"), ("FX", "Overlay")]
+    private let lanes: [(id: String, name: String)] = [("V1", "Video"), ("A1", "Master"), ("T1", "Captions")]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -22,6 +23,12 @@ struct TimelineView: View {
                         Text(lane.id).font(Theme.Fonts.mono(12, weight: .medium)).foregroundStyle(Theme.slate)
                         Text(lane.name).font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
                         Spacer()
+                        if lane.id == "T1", let clip {
+                            Button { addCaption(clip) } label: { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)) }
+                                .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                                .padding(.trailing, 10)
+                                .help("Add a caption section at the playhead")
+                        }
                     }
                     .padding(.leading, 16)
                     .frame(maxHeight: .infinity)
@@ -40,10 +47,15 @@ struct TimelineView: View {
                     lane { videoLane(width: width, x: x) }
                     lane { MasterLane(clip: clip, x: x) }
                     lane {
-                        if let lines = clip?.edit.captions, !lines.isEmpty {
-                            captionBlocks(lines, x: x)
+                        if let clip, !clip.edit.captions.isEmpty {
+                            ZStack(alignment: .leading) {
+                                ForEach(clip.edit.captions) { line in
+                                    CaptionBlock(clip: clip, line: line, x: x, width: width, duration: duration, editing: $editingCaption)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         } else {
-                            Text("Hooks · Captions · FX")
+                            Text("Press + to add a caption section, or transcribe in the Captions tab")
                                 .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                                 .padding(.leading, 8)
@@ -69,21 +81,10 @@ struct TimelineView: View {
         .editorPanel()
     }
 
-    private func captionBlocks(_ lines: [CaptionLine], x: @escaping (Double) -> CGFloat) -> some View {
-        ZStack(alignment: .leading) {
-            ForEach(lines) { line in
-                let w = max(2, x(line.end) - x(line.start))
-                Text(line.text)
-                    .font(Theme.Fonts.body(10.5)).foregroundStyle(Theme.slate)
-                    .lineLimit(1).padding(.horizontal, 5)
-                    .frame(width: w, height: 22, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 3).fill(Theme.accentTint))
-                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.accent.opacity(0.45)))
-                    .clipped()
-                    .offset(x: x(line.start))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    private func addCaption(_ clip: Clip) {
+        let line = Captions.manual("New caption", at: playback.time)
+        queue.updateEdit(clip.id) { $0.captions = Captions.normalized($0.captions + [line]) }
+        editingCaption = line.id
     }
 
     private func lane<C: View>(@ViewBuilder _ content: () -> C) -> some View {
@@ -166,6 +167,97 @@ struct TimelineView: View {
                     playback.seek(edge == .leading ? t : max(clip.edit.trimIn, t - 0.01))
                 }
                 .onEnded { _ in queue.updateEdit(clip.id) { _ in } })
+    }
+}
+
+/// One caption section: drag to move, drag an edge to retime, double-click to type, right-click to delete.
+private struct CaptionBlock: View {
+    @Environment(DropQueue.self) private var queue
+    @Environment(Playback.self) private var playback
+    var clip: Clip
+    var line: CaptionLine
+    var x: (Double) -> CGFloat
+    var width: CGFloat
+    var duration: Double
+    @Binding var editing: CaptionLine.ID?
+    /// The line as it was when the drag began, so the drag is applied once, not compounded per event.
+    @State private var origin: CaptionLine?
+    @State private var draft = ""
+
+    private enum Part { case left, body, right }
+
+    var body: some View {
+        let w = max(14, x(line.end) - x(line.start))
+        let live = playback.time >= line.start && playback.time < line.end
+        HStack(spacing: 0) {
+            edge(.left)
+            Text(line.text)
+                .font(Theme.Fonts.body(10.5)).foregroundStyle(Theme.slate)
+                .lineLimit(1).padding(.horizontal, 3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .highPriorityGesture(drag(.body))
+                .onTapGesture(count: 2) { editing = line.id }
+                .onTapGesture { playback.seek(line.start) }
+                .onHover { $0 ? NSCursor.openHand.push() : NSCursor.pop() }
+            edge(.right)
+        }
+        .frame(width: w, height: 22)
+        .background(RoundedRectangle(cornerRadius: 3).fill(live ? Theme.accent.opacity(0.35) : Theme.accentTint))
+        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.accent.opacity(editing == line.id ? 1 : 0.45)))
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .offset(x: x(line.start))
+        .popover(isPresented: Binding(get: { editing == line.id }, set: { if !$0 { editing = nil } }), arrowEdge: .top) {
+            TextField("Caption", text: $draft)
+                .textFieldStyle(.roundedBorder).frame(width: 260).padding(10)
+                .onAppear { draft = line.text; playback.typing = true }
+                .onDisappear { playback.typing = false }
+                .onSubmit { editing = nil }
+                .onChange(of: draft) { _, v in if v != line.text { save(line.retexted(v)) } }
+        }
+        .contextMenu {
+            Button("Edit Text") { editing = line.id }
+            Button("Delete Caption", role: .destructive) { queue.updateEdit(clip.id) { $0.captions.removeAll { $0.id == line.id } } }
+        }
+        .help(line.text)
+    }
+
+    private func edge(_ part: Part) -> some View {
+        Rectangle().fill(Theme.accent.opacity(0.7)).frame(width: 4)
+            .contentShape(Rectangle().inset(by: -2))
+            .onHover { $0 ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
+            .highPriorityGesture(drag(part))
+    }
+
+    private func drag(_ part: Part) -> some Gesture {
+        DragGesture(minimumDistance: 2, coordinateSpace: .named("timelineContent"))
+            .onChanged { v in
+                let base = origin ?? line
+                if origin == nil { origin = base }
+                let dt = Double(v.translation.width / max(width, 1)) * duration
+                let moved: CaptionLine
+                switch part {
+                case .body:
+                    let shift = min(max(dt, -base.start), duration - base.end)
+                    moved = base.retimed(start: base.start + shift, end: base.end + shift)
+                case .left: moved = base.retimed(start: min(max(0, base.start + dt), base.end - 0.1), end: base.end)
+                case .right: moved = base.retimed(start: base.start, end: min(max(base.start + 0.1, base.end + dt), duration))
+                }
+                save(moved, persist: false)
+                playback.seek(part == .right ? moved.end - 0.01 : moved.start)
+            }
+            .onEnded { _ in
+                origin = nil
+                queue.updateEdit(clip.id) { $0.captions = Captions.normalized($0.captions) }
+            }
+    }
+
+    private func save(_ l: CaptionLine, persist: Bool = true) {
+        queue.updateEdit(clip.id, persist: persist) { e in
+            guard let i = e.captions.firstIndex(where: { $0.id == l.id }) else { return }
+            e.captions[i] = l
+            if persist { e.captions = Captions.normalized(e.captions) }
+        }
     }
 }
 

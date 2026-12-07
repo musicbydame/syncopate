@@ -19,6 +19,7 @@ struct CaptionsInspectorView: View {
 
     private var edit: ClipEdit { clip.edit }
     private var model: Transcriber.Model { Transcriber.model(modelID) }
+    private var engine: String { if #available(macOS 26, *) { "Apple speech" } else { "Whisper \(model.title)" } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -42,7 +43,7 @@ struct CaptionsInspectorView: View {
                     Text(edit.vocalPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? src.label)
                         .font(Theme.Fonts.medium(13.5)).foregroundStyle(Theme.slate)
                         .lineLimit(1).truncationMode(.middle)
-                    Text("\(edit.vocalPath == nil ? "" : "Vocal stem · ")Whisper \(model.title) · on this Mac")
+                    Text("\(edit.vocalPath == nil ? "" : "Vocal stem · ")\(engine) · on this Mac")
                         .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 4)

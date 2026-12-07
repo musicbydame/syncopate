@@ -71,3 +71,8 @@ private func w(_ t: String, _ s: Double, _ e: Double) -> CaptionWord { CaptionWo
     #expect(words.map(\.text) == ["Fire", "burn"])
     #expect(abs(words[0].start - 4.81) < 1e-9 && abs(words[1].start - 5.61) < 1e-9)
 }
+
+@Test func phraseEndingWordStaysOnItsLine() {
+    let words = ["never", "fought", "to", "play."].enumerated().map { w($1, Double($0) * 0.3, Double($0) * 0.3 + 0.3) }
+    #expect(Captions.group(words).map(\.text) == ["never fought to play."])
+}

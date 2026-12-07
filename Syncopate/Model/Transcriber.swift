@@ -171,6 +171,10 @@ enum Transcriber {
     }
 
     private static func writeWAV16(_ x: [Float], rate: Double, to url: URL) throws {
+        // The mono downmix sums L+R, so a hot master peaks well above 1 and 16-bit hard-clips it into noise
+        // the recognizer can't read (12% of samples on a -4 LUFS master). Scale to a 0.9 peak first.
+        let peak = x.reduce(0) { max($0, abs($1)) }
+        let x = peak > 0.9 ? x.map { $0 * (0.9 / peak) } : x
         let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
         let file = try AVAudioFile(forWriting: url, settings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,

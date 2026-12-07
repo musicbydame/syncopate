@@ -76,7 +76,7 @@ Syncopate is being built in five phases. **Phases 1–4 (shell, audio sync, expo
 - **Top bar.** Breadcrumb of folder and clip, a collapsible queue (`⌘0`), and the Export button.
 - **Stage.** A 9:16 preview with a transport bar and frame-accurate seeking. One `AVPlayer` drives the preview, timecode and playhead.
 - **Inspector.** Three tabs: **Audio**, **Captions** and **FX** (zoom punch, flash, shake, RGB split, mirror beats on the beat grid; color on the drop; VHS grain). Hook returns as a tab when it ships.
-- **Timeline.** Full width, with three lanes: **V1 Video** (filmstrip with drag-to-trim handles), **A1 Master** (waveform, beat grid, drop, sync lock badge) and **FX Overlay**. The ruler's tick spacing adapts to clip length.
+- **Timeline.** Full width, with three lanes: **V1 Video** (filmstrip with drag-to-trim handles), **A1 Master** (waveform, beat grid, drop, sync lock badge) and **T1 Captions** (each caption is a section: **+** adds one at the playhead, drag to move, drag an edge to retime, double-click to edit the text, right-click to delete). The ruler's tick spacing adapts to clip length.
 
 ### Settings that already define the whole pipeline
 
