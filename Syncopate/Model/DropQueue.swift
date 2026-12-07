@@ -124,8 +124,9 @@ final class DropQueue {
             selection = p
             pendingSelect = nil
         } else if selection.map({ !present.contains($0) }) ?? true {
-            // Fresh start: nothing opens on its own; a clip opens when picked in the rail or newly dropped.
-            selection = UserDefaults.standard.bool(forKey: Prefs.startFresh) ? nil : clips.first?.id
+            // Fresh start (default): clips stay in the rail, nothing opens until picked or newly dropped.
+            let startFresh = UserDefaults.standard.object(forKey: Prefs.startFresh) as? Bool ?? true
+            selection = startFresh ? nil : clips.first?.id
         }
         for clip in clips where clip.thumb == nil && !indexing.contains(clip.url) {
             indexing.insert(clip.url)

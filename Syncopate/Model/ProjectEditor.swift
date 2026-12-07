@@ -36,7 +36,10 @@ final class ProjectEditor {
     private static let file = URL(fileURLWithPath: Prefs.home + "/Library/Application Support/Syncopate/editor-project.json")
 
     init() {
-        if let data = try? Data(contentsOf: Self.file), let p = try? JSONDecoder().decode(Project.self, from: data) { project = p }
+        let startFresh = UserDefaults.standard.object(forKey: Prefs.startFresh) as? Bool ?? true
+        if !startFresh, let data = try? Data(contentsOf: Self.file), let p = try? JSONDecoder().decode(Project.self, from: data) {
+            project = p
+        }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] t in
             MainActor.assumeIsolated { if t.seconds.isFinite { self?.time = t.seconds } }
         }

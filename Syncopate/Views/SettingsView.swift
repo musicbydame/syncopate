@@ -14,7 +14,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.mastersFolder) private var mastersFolder = Prefs.defaultMastersFolder
     @AppStorage(Prefs.autoProcess) private var autoProcess = true
     @AppStorage(Prefs.proxyCache) private var proxyCache = Prefs.defaultProxyCache
-    @AppStorage(Prefs.startFresh) private var startFresh = false
+    @AppStorage(Prefs.startFresh) private var startFresh = true
     // Audio & Sync
     @AppStorage(Prefs.syncConfidence) private var syncConfidence = Prefs.defaultSyncConfidence
     @AppStorage(Prefs.studioBlend) private var studioBlend = 0.0
