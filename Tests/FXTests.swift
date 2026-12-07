@@ -21,6 +21,15 @@ private func avg(_ img: CIImage) -> [Float] {
     #expect(avg(FX.render(img, t: 1.0, fx: [.flash], timing: timing))[1] > 0.3)
     #expect(avg(FX.render(img, t: 0.5, fx: [.flash], timing: timing))[1] < 0.01)
 
+    // Black flash: black on the beat, picture back 0.2 s later.
+    #expect(avg(FX.render(img, t: 1.01, fx: [.blackFlash], timing: timing))[2] < 0.01)
+    #expect(avg(FX.render(img, t: 1.2, fx: [.blackFlash], timing: timing))[2] > 0.4)
+
+    // Shake moves the frame on the beat and is gone after its 250 ms window.
+    let mid = { (i: CIImage) in avg(i.cropped(to: CGRect(x: 44, y: 0, width: 20, height: 192))) }
+    #expect(mid(FX.render(img, t: 1.0, fx: [.shake], timing: timing)) != mid(img))
+    #expect(mid(FX.render(img, t: 1.3, fx: [.shake], timing: timing)) == mid(img))
+
     // Color on drop: gray before the drop, color after.
     let before = avg(FX.render(img, t: 0.6, fx: [.colorDrop], timing: timing))
     #expect(abs(before[0] - before[2]) < 0.02 && before[1] > 0.05)

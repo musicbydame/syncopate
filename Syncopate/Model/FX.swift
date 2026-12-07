@@ -1,15 +1,16 @@
 import CoreImage
 import Foundation
 
-/// Beat-synced looks in the style of short-form edits (zoom punch, flash, shake, RGB split, mirror beats,
+/// Beat-synced looks in the style of short-form edits (black flash, shake, zoom punch, flash, RGB split, mirror beats,
 /// color on the drop, VHS). One pure function of time, so preview and export render the same frame.
 enum FX: String, Codable, CaseIterable, Sendable, Hashable {
-    case zoom, flash, shake, rgb, mirror, colorDrop, vhs
+    case blackFlash, shake, zoom, flash, rgb, mirror, colorDrop, vhs
 
     var title: String {
         switch self {
+        case .blackFlash: "Black flash"
         case .zoom: "Zoom punch"
-        case .flash: "Flash"
+        case .flash: "White flash"
         case .shake: "Shake"
         case .rgb: "RGB split"
         case .mirror: "Mirror beats"
@@ -20,9 +21,10 @@ enum FX: String, Codable, CaseIterable, Sendable, Hashable {
 
     var help: String {
         switch self {
+        case .blackFlash: "Cuts to black on every beat, then snaps back"
         case .zoom: "Punches in on every beat"
         case .flash: "White hit on every beat"
-        case .shake: "Camera kick on every beat"
+        case .shake: "Hard handheld jolt with motion blur on every beat"
         case .rgb: "Glitchy color split on every beat"
         case .mirror: "Flips the frame every other beat"
         case .colorDrop: "Black & white until the drop, then full color"
@@ -31,7 +33,7 @@ enum FX: String, Codable, CaseIterable, Sendable, Hashable {
     }
 
     /// Beat effects need a beat grid (a linked master); the drop effect needs a detected drop.
-    static let needsBeats: Set<FX> = [.zoom, .flash, .shake, .rgb, .mirror]
+    static let needsBeats: Set<FX> = [.blackFlash, .zoom, .flash, .shake, .rgb, .mirror]
 
     struct Timing: Sendable {
         var beats: [Double]
@@ -59,12 +61,25 @@ enum FX: String, Codable, CaseIterable, Sendable, Hashable {
             let s = 1 + 0.12 * pulse
             g = g.translatedBy(x: center.x, y: center.y).scaledBy(x: s, y: s).translatedBy(x: -center.x, y: -center.y)
         }
-        if fx.contains(.shake), pulse > 0.01, let i {
-            // Deterministic direction per beat, so a re-render shakes the same way.
-            let a = Double(i) * 2.399963, amp = 0.025 * w * pulse * cos(age * 70)
-            g = g.translatedBy(x: amp * cos(a), y: amp * sin(a))
+        // Shake: a new random offset every 1/30 s for ~250 ms, decaying, zoomed in so the edges never show.
+        // Seeded by beat and step (not a live RNG), so preview and export shake identically.
+        var jolt = CGVector.zero
+        if fx.contains(.shake), live, let i, age < 0.25 {
+            let k = exp(-age / 0.08), step = Double(Int(age * 30))
+            func rnd(_ x: Double) -> Double { let v = sin(x) * 43758.5453; return (v - v.rounded(.down)) * 2 - 1 }
+            jolt = CGVector(dx: rnd(Double(i) * 12.9898 + step * 78.233) * 0.045 * w * k,
+                            dy: rnd(Double(i) * 39.3467 + step * 11.135) * 0.045 * w * k)
+            let s = 1 + 0.1 * k
+            g = g.translatedBy(x: center.x, y: center.y).scaledBy(x: s, y: s).translatedBy(x: -center.x, y: -center.y)
+                .translatedBy(x: jolt.dx, y: jolt.dy)
         }
         if g != .identity { img = img.clampedToExtent().transformed(by: g).cropped(to: extent) }
+        let blur = hypot(jolt.dx, jolt.dy) * 0.5
+        if blur > 1 {
+            img = img.clampedToExtent()
+                .applyingFilter("CIMotionBlur", parameters: [kCIInputRadiusKey: blur, kCIInputAngleKey: atan2(jolt.dy, jolt.dx)])
+                .cropped(to: extent)
+        }
 
         if fx.contains(.rgb), pulse > 0.02 {
             let d = 0.012 * w * pulse
@@ -88,6 +103,12 @@ enum FX: String, Codable, CaseIterable, Sendable, Hashable {
         if fx.contains(.flash), pulse > 0.01 {
             // A white overlay, not exposure: exposure only multiplies, so dark or saturated footage barely flashed.
             img = CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 0.8 * pulse * pulse)).cropped(to: extent).composited(over: img)
+        }
+
+        if fx.contains(.blackFlash), live, age < 0.15 {
+            // Solid black for ~2 frames, then back over ~100 ms.
+            let a = age < 0.05 ? 1 : 1 - (age - 0.05) / 0.1
+            img = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: a)).cropped(to: extent).composited(over: img)
         }
 
         if fx.contains(.vhs) {
