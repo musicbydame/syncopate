@@ -69,8 +69,6 @@ struct CaptionsInspectorView: View {
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
             HStack {
-                Text(edit.vocalPath == nil ? "Drop an acapella for the cleanest lyrics" : "Transcribing the stem, not the mix")
-                    .font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
                 Spacer()
                 if edit.vocalPath != nil {
                     MiniPillButton(title: "Remove") { queue.updateEdit(clip.id) { $0.vocalPath = nil } }
@@ -106,14 +104,16 @@ struct CaptionsInspectorView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(lyrics == nil ? "No lyrics linked" : "Lyrics linked · \(Set(lines.map(\.line)).count) lines")
                         .font(Theme.Fonts.medium(13.5)).foregroundStyle(Theme.slate)
-                    Text(lyrics == nil ? "Link Genius for the exact words" : "“\(firstLine)…”")
-                        .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+                    if lyrics != nil {
+                        Text("“\(firstLine)…”")
+                            .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+                    }
                 }
                 Spacer(minLength: 4)
                 if lyrics != nil { MiniPillButton(title: "Remove") { setLyrics(nil) } }
             }
             HStack(spacing: 6) {
-                TextField("Paste a Genius link or the lyrics", text: $lyricsInput, axis: .vertical)
+                TextField("Genius link or lyrics", text: $lyricsInput, axis: .vertical)
                     .textFieldStyle(.roundedBorder).lineLimit(1...4)
                     .font(Theme.Fonts.body(12))
                     .focused($lyricsFocused)
@@ -122,7 +122,6 @@ struct CaptionsInspectorView: View {
                     .disabled(job != nil || lyricsInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             HStack {
-                Text("Shared by every clip of this master.").font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
                 Spacer()
                 MiniPillButton(title: "Find on Genius") { NSWorkspace.shared.open(Genius.searchURL(songTitle)) }
             }
@@ -225,13 +224,7 @@ struct CaptionsInspectorView: View {
 
     private var styleGroup: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                label("Style")
-                Spacer()
-                Text(edit.captionStyle.blurb).font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
-                    .lineLimit(1).truncationMode(.tail)
-                    .contentTransition(.opacity)
-            }
+            label("Style")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(CaptionStyle.allCases, id: \.self) { st in
                     StyleTile(style: st, selected: edit.captionStyle == st) {
@@ -271,11 +264,6 @@ struct CaptionsInspectorView: View {
                 label(edit.captions.isEmpty ? "Lines" : "Lines · \(edit.captions.count)")
                 Spacer()
                 MiniPillButton(title: "Add at playhead") { addLine() }
-            }
-            if edit.captions.isEmpty {
-                Text("Transcribe, or add lines by hand for vocals the platforms don't pick up.")
-                    .font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(edit.captions) { line in LineRow(line: line, focused: $focused, replace: replace, remove: remove) }
         }

@@ -44,12 +44,9 @@ struct FXInspectorView: View {
 
     private var tuningCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(hasBeats ? "Drag onto timeline or click to add · Beat-locked" : "Drag onto timeline or click to add · 128 BPM")
-                    .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.muted)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if !edit.fxClips.isEmpty || !edit.fx.isEmpty {
+            if !edit.fxClips.isEmpty || !edit.fx.isEmpty {
+                HStack {
+                    Spacer()
                     MiniPillButton(title: "Clear all", warning: true) {
                         queue.updateEdit(clip.id) { $0.fxClips = []; $0.fx = [] }
                     }

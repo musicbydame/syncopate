@@ -82,13 +82,6 @@ struct QueueRail: View {
 
     private var empty: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Drag a video anywhere on this window")
-                .font(Theme.Fonts.medium(14))
-                .foregroundStyle(Theme.slate)
-            Text("Drop the track's WAV or AIFF with it and the clip syncs to that audio. Your files are never changed.")
-                .font(Theme.Fonts.body(12.5))
-                .foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
             GlassOrbButton(title: "Add Video…", systemImage: "plus") { queue.pickFiles() }
         }
         .padding(16)

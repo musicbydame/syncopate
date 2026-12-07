@@ -48,19 +48,14 @@ struct TimelineView: View {
                     lane { videoLane(width: width, x: x) }
                     lane { MasterLane(clip: clip, x: x) }
                     lane {
-                        if let clip, !clip.edit.captions.isEmpty {
-                            ZStack(alignment: .leading) {
+                        ZStack(alignment: .leading) {
+                            if let clip, !clip.edit.captions.isEmpty {
                                 ForEach(clip.edit.captions) { line in
                                     CaptionBlock(clip: clip, line: line, x: x, width: width, duration: duration, editing: $editingCaption)
                                 }
                             }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                        } else {
-                            Text("Press + to add a caption section, or transcribe in the Captions tab")
-                                .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                                .padding(.leading, 8)
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     }
                     lane {
                         ZStack(alignment: .leading) {
@@ -68,11 +63,6 @@ struct TimelineView: View {
                                 ForEach(clip.edit.fxClips) { item in
                                     SyncFXBlock(clip: clip, item: item, x: x, width: width, duration: duration)
                                 }
-                            } else {
-                                Text("Drag an FX from the FX tab onto here (or onto the video) and resize its edges")
-                                    .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                                    .padding(.leading, 8)
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

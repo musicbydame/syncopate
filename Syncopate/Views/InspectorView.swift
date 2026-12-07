@@ -55,37 +55,24 @@ struct InspectorView: View {
                         .foregroundStyle(Theme.muted)
                 }
             }
-        } else {
-            note("Select a clip in the Drop Queue.")
         }
     }
 
     @ViewBuilder private var audio: some View {
         if let clip = queue.selected {
             ScrollView { AudioInspectorView(clip: clip) }.scrollIndicators(.never)
-        } else {
-            note("Select a clip in the Drop Queue.")
         }
     }
 
     @ViewBuilder private var captions: some View {
         if let clip = queue.selected {
             ScrollView { CaptionsInspectorView(clip: clip) }.scrollIndicators(.never)
-        } else {
-            note("Select a clip in the Drop Queue.")
         }
     }
 
     @ViewBuilder private var fx: some View {
         if let clip = queue.selected {
             ScrollView { FXInspectorView(clip: clip) }.scrollIndicators(.never)
-        } else {
-            note("Select a clip in the Drop Queue.")
         }
-    }
-
-    private func note(_ s: String) -> some View {
-        Text(s).font(Theme.Fonts.body(13)).foregroundStyle(Theme.muted)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }

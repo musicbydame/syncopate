@@ -51,12 +51,8 @@ struct ExportButton: View {
                 }
             }
             let size = settings.size(landscape: landscape)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(settings.codec.blurb)
-                Text("\(Int(size.width))×\(Int(size.height)) · \(settings.bitrate.map { "\($0 / 1_000_000) Mbps · " } ?? "")≈ \(ByteCountFormatter.string(fromByteCount: Int64(settings.estimatedBytes(duration: duration)), countStyle: .file))")
-                    .font(Theme.Fonts.mono(11.5))
-            }
-            .font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
+            Text("\(Int(size.width))×\(Int(size.height)) · \(settings.bitrate.map { "\($0 / 1_000_000) Mbps · " } ?? "")≈ \(ByteCountFormatter.string(fromByteCount: Int64(settings.estimatedBytes(duration: duration)), countStyle: .file))")
+                .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
             HStack {
                 Spacer()
                 Button("Cancel") { open = false }.keyboardShortcut(.cancelAction)

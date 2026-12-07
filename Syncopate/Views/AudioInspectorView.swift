@@ -27,14 +27,10 @@ struct AudioInspectorView: View {
     // MARK: Sync mode
 
     private var syncMode: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                label("Sync")
-                Spacer()
-                GlassSegmentBar(options: [(true, "Auto sync"), (false, "Free edit")], selection: $autoSync)
-            }
-            Text(autoSync ? "Masters snap to the camera audio." : "Drag the master lane to place it by hand.")
-                .font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
+        HStack {
+            label("Sync")
+            Spacer()
+            GlassSegmentBar(options: [(true, "Auto sync"), (false, "Free edit")], selection: $autoSync)
         }
         .onChange(of: autoSync) { _, auto in
             // Back to Auto: re-align this clip, dropping the hand placement.
@@ -52,14 +48,15 @@ struct AudioInspectorView: View {
                     Text(a?.masterPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "No master linked")
                         .font(Theme.Fonts.medium(13.5)).foregroundStyle(Theme.slate)
                         .lineLimit(1).truncationMode(.middle)
-                    Text(subline).font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
+                    if !subline.isEmpty {
+                        Text(subline).font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
+                    }
                 }
                 Spacer(minLength: 4)
                 GlassChip(chipText, tone: clip.isLinked ? .mint : (clip.status == .processing ? .amber : .neutral))
                     .contentTransition(.opacity)
             }
             HStack {
-                Text("Drop a WAV / AIFF here").font(Theme.Fonts.body(12)).foregroundStyle(Theme.faint)
                 Spacer()
                 MiniPillButton(title: clip.isLinked ? "Swap…" : "Link master…") { pickMaster() }
             }
@@ -80,7 +77,7 @@ struct AudioInspectorView: View {
         if let bpm = a?.grid?.bpm { parts.append(String(format: "%.1f BPM", bpm)) }
         if clip.isLinked, let c = a?.confidence, c > 0 { parts.append("match \(Int(c * 100))%") }
         if clip.status == .processing { parts.append("analyzing…") }
-        return parts.isEmpty ? "Auto-match from Masters folder" : parts.joined(separator: " · ")
+        return parts.joined(separator: " · ")
     }
 
     private var chipText: String {

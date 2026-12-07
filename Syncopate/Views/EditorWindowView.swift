@@ -75,10 +75,6 @@ private struct MediaBin: View {
             }
             .padding(.horizontal, 16).frame(height: 50)
             Divider().overlay(Theme.line)
-            Text("Drag onto a track. V2 and up start as picture-in-picture, for a face cam. Double-click appends to V1.")
-                .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(12)
             ScrollView {
                 LazyVStack(spacing: 6) {
                     ForEach(queue.clips) { clip in
@@ -105,7 +101,7 @@ private struct MediaBin: View {
                         }
                     }
                 }
-                .padding(.horizontal, 12).padding(.bottom, 12)
+                .padding(12)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -129,10 +125,6 @@ private struct EditorStage: View {
                 }
                 .aspectRatio(canvas.width / canvas.height, contentMode: .fit)
                 .onTapGesture { editor.toggle() }
-                if editor.project.clips.isEmpty {
-                    Text("Drop clips here or on a track below")
-                        .font(Theme.Fonts.medium(14)).foregroundStyle(Theme.muted)
-                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: 14) {
@@ -189,10 +181,9 @@ private struct EditorFXPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Drag onto tracks or click · 128 BPM").font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.muted)
-                        Spacer()
-                        if !p.fxClips.isEmpty || !p.fx.isEmpty {
+                    if !p.fxClips.isEmpty || !p.fx.isEmpty {
+                        HStack {
+                            Spacer()
                             MiniPillButton(title: "Clear", warning: true) { editor.change { $0.fxClips = []; $0.fx = [] } }
                         }
                     }
@@ -259,8 +250,6 @@ private struct EditorCaptionsPanel: View {
                         }
                         .labelsHidden().pickerStyle(.menu)
                     }
-                    Text("Pick the face cam's track if music plays on another one.")
-                        .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
                     if let status = editor.captionStatus {
                         Text(status.label).font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
                         ProgressView(value: status.progress).tint(Theme.accent)
@@ -354,11 +343,8 @@ private struct ClipInspector: View {
                 ScrollView { controls(c).padding(16) }
             } else if editor.selection.count > 1 {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("\(editor.selection.count) clips selected")
+                    Text("\(editor.selection.count) selected")
                         .font(Theme.Fonts.medium(15)).foregroundStyle(Theme.slate)
-                    Text("Drag any selected clip to move the group together, or use the actions below.")
-                        .font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         MiniPillButton(title: "Copy") { editor.copySelected() }
                         MiniPillButton(title: "Duplicate") { editor.duplicateSelected() }
@@ -367,18 +353,6 @@ private struct ClipInspector: View {
                     if editor.canPaste {
                         MiniPillButton(title: "Paste at playhead") { editor.paste() }
                     }
-                }
-                .padding(16)
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Select a clip on the timeline").font(Theme.Fonts.medium(14)).foregroundStyle(Theme.slate)
-                    Group {
-                        Text("Drag across empty track space to mass-select multiple clips.")
-                        Text("Drag a clip to move it, or up and down to change track. Drag edges to trim.")
-                        Text("⌘C / ⌘V copy & paste, ⌘D duplicates, ⌘K splits, Delete removes, ⌘Z undoes.")
-                    }
-                    .font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(16)
             }
@@ -573,10 +547,6 @@ private struct EditorTimeline: View {
                 MiniPillButton(title: "Copy") { editor.copySelected() }.help("Copy selected clips (⌘C)")
                 MiniPillButton(title: "Duplicate") { editor.duplicateSelected() }.help("Duplicate selected clips (⌘D)")
                 MiniPillButton(title: "Delete", warning: true) { editor.deleteSelected() }.help("Delete selected clips (⌫)")
-            } else {
-                Text("Drag across tracks to mass-select · ⌘C / ⌘V / ⌫")
-                    .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
-                    .lineLimit(1)
             }
             if editor.canPaste {
                 MiniPillButton(title: "Paste") { editor.paste() }.help("Paste at playhead (⌘V)")
@@ -613,14 +583,8 @@ private struct EditorTimeline: View {
         return HStack(spacing: 8) {
             Rectangle().fill(barColor).frame(width: 3)
             Image(systemName: isMain ? "film" : "pip").font(.system(size: 11)).foregroundStyle(barColor)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    Text("V\(t + 1)").font(Theme.Fonts.mono(12, weight: .semibold)).foregroundStyle(Theme.slate)
-                    Text(isMain ? "Main" : "Overlay").font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.muted)
-                }
-                Text(isMain ? "Full frame" : "Picture-in-picture")
-                    .font(Theme.Fonts.body(10)).foregroundStyle(Theme.faint)
-            }
+            Text("V\(t + 1)").font(Theme.Fonts.mono(12, weight: .semibold)).foregroundStyle(Theme.slate)
+            Text(isMain ? "Main" : "Overlay").font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.muted)
             Spacer(minLength: 0)
             if count > 0 {
                 Text("\(count)").font(Theme.Fonts.mono(10.5)).foregroundStyle(Theme.muted)
