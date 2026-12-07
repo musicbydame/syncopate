@@ -128,13 +128,14 @@ enum Exporter {
                     nonisolated(unsafe) let (out, input) = (out, input)  // each pair is only touched on its own queue
                     group.addTask {
                         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                            let gate = Once()
                             input.requestMediaDataWhenReady(on: DispatchQueue(label: "syncopate.export.\(i)")) {
-                                while input.isReadyForMoreMediaData {
+                                while !gate.done, input.isReadyForMoreMediaData {
                                     guard !job.cancelled, let buf = out.copyNextSampleBuffer() else {
-                                        input.markAsFinished()
-                                        return c.resume()
+                                        if gate.finish() { input.markAsFinished(); c.resume() }
+                                        return
                                     }
-                                    if i == 0, input.mediaType == .video {
+                                    if i == 0, input.mediaType == .video, timeRange.duration.seconds > 0 {
                                         let t = (buf.presentationTimeStamp - timeRange.start).seconds
                                         progress(min(1, max(0, t / timeRange.duration.seconds)))
                                     }
@@ -152,7 +153,11 @@ enum Exporter {
                                     } else {
                                         ok = input.append(buf)
                                     }
-                                    if !ok { job.cancel(); input.markAsFinished(); return c.resume() }
+                                    if !ok {
+                                        job.cancel()
+                                        if gate.finish() { input.markAsFinished(); c.resume() }
+                                        return
+                                    }
                                 }
                             }
                         }
@@ -180,5 +185,17 @@ enum Exporter {
         init(reader: AVAssetReader, writer: AVAssetWriter) { self.reader = reader; self.writer = writer }
         var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
         func cancel() { lock.lock(); stopped = true; lock.unlock(); reader.cancelReading() }
+    }
+
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var fired = false
+        var done: Bool { lock.lock(); defer { lock.unlock() }; return fired }
+        func finish() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if fired { return false }
+            fired = true
+            return true
+        }
     }
 }

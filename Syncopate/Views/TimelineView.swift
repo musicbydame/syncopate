@@ -213,7 +213,9 @@ private struct CaptionBlock: View {
                 .onAppear { draft = line.text; playback.typing = true }
                 .onDisappear { playback.typing = false }
                 .onSubmit { editing = nil }
-                .onChange(of: draft) { _, v in if v != line.text { save(line.retexted(v)) } }
+                .onChange(of: draft) { _, v in
+                    if v.split(whereSeparator: \.isWhitespace).joined(separator: " ") != line.text { save(line.retexted(v)) }
+                }
         }
         .contextMenu {
             Button("Edit Text") { editing = line.id }
@@ -332,7 +334,9 @@ private struct MasterLane: View {
         .highPriorityGesture(DragGesture(minimumDistance: 2)
             .onChanged { v in
                 guard let duration = clip?.duration, duration > 0 else { return }
-                drag = -Double(v.translation.width / x(duration)) * duration  // drag right = master plays later
+                let span = x(duration)
+                guard span > 0 else { return }
+                drag = -Double(v.translation.width / span) * duration  // drag right = master plays later
             }
             .onEnded { _ in
                 guard let clip else { return }

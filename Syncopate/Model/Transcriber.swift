@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import Foundation
 import Speech
 
@@ -62,20 +63,28 @@ enum Transcriber {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.whisper("model download failed") }
         try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
         let part = dest.appendingPathExtension("part")
+        try? FileManager.default.removeItem(at: part)
         FileManager.default.createFile(atPath: part.path, contents: nil)
-        let h = try FileHandle(forWritingTo: part)
-        defer { try? h.close() }
-        let total = Double(max(response.expectedContentLength, 1))
-        var buf = Data(capacity: 1 << 20), done = 0.0
-        for try await b in bytes {
-            buf.append(b)
-            if buf.count >= 1 << 20 {
-                try h.write(contentsOf: buf); done += Double(buf.count); buf.removeAll(keepingCapacity: true)
-                progress(done / total)
+        var completed = false
+        defer { if !completed { try? FileManager.default.removeItem(at: part) } }
+        do {
+            let h = try FileHandle(forWritingTo: part)
+            defer { try? h.close() }
+            let total = Double(max(response.expectedContentLength, 1))
+            var buf = Data(capacity: 1 << 20), done = 0.0
+            for try await b in bytes {
+                try Task.checkCancellation()
+                buf.append(b)
+                if buf.count >= 1 << 20 {
+                    try h.write(contentsOf: buf); done += Double(buf.count); buf.removeAll(keepingCapacity: true)
+                    progress(min(1, done / total))
+                }
             }
+            if !buf.isEmpty { try h.write(contentsOf: buf) }
         }
-        try h.write(contentsOf: buf)
+        try? FileManager.default.removeItem(at: dest)
         try FileManager.default.moveItem(at: part, to: dest)  // only a finished file gets the real name
+        completed = true
     }
 
     /// Which audio gets transcribed: a vocal stem beats the clean master, which beats the phone mic.
@@ -143,13 +152,25 @@ enum Transcriber {
         let collect = Task {
             var words: [CaptionWord] = []
             for try await r in t.results {
+                guard r.isFinal else { continue }
                 for run in r.text.runs {
                     guard let tr = run.audioTimeRange else { continue }
+                    let rawStart = tr.start.seconds, rawEnd = tr.end.seconds
+                    guard rawStart.isFinite, rawEnd.isFinite, rawStart < duration else { continue }
                     let text = String(r.text[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
                     guard text.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
-                    words.append(CaptionWord(text: text, start: tr.start.seconds, end: min(tr.end.seconds, duration)))
+                    let start = max(0, rawStart)
+                    let end = max(start + 0.05, min(rawEnd, duration))
+                    // A single run can span multiple space-separated words; split so per-word styles and Lyrics.align stay accurate.
+                    let parts = text.split(whereSeparator: \.isWhitespace).map(String.init)
+                    if parts.count > 1 {
+                        words += Captions.spread(parts, from: start, to: end)
+                    } else if let word = parts.first {
+                        words.append(CaptionWord(text: word, start: start, end: end))
+                    }
                 }
-                status("Listening to \(label.lowercased())…", min(r.range.end.seconds / duration, 1))
+                let p = duration > 0 && r.range.end.seconds.isFinite ? min(max(r.range.end.seconds / duration, 0), 1) : 0
+                status("Listening to \(label.lowercased())…", p)
             }
             return words
         }
@@ -160,7 +181,10 @@ enum Transcriber {
             } else {
                 await analyzer.cancelAndFinishNow()
             }
-        } onCancel: { collect.cancel() }
+        } onCancel: {
+            collect.cancel()
+            Task { await analyzer.cancelAndFinishNow() }
+        }
         let words = try await collect.value.filter { $0.start < duration }
         return Captions.applyDictionary(words, dictionary)
     }
@@ -189,8 +213,9 @@ enum Transcriber {
     /// A reel clip's span of its best source (vocal stem > synced master > camera mic). Word times are clip seconds.
     static func transcribe(_ clip: Clip, model m: Model, dictionary: [String],
                            status: @escaping @Sendable (String, Double) -> Void) async throws -> [CaptionWord] {
-        guard let duration = clip.duration else { throw Failure.noAudio }
+        guard let duration = clip.duration, duration > 0 else { throw Failure.noAudio }
         let src = source(for: clip)
+        guard src.offset + duration > 0 else { throw Failure.noAudio }
         return try await auto(label: src.label, vad: clip.edit.vocalPath != nil, model: m, dictionary: dictionary, pcm: { rate in
             let all = try await AudioSyncEngine.readMono(src.url, sampleRate: rate, upTo: src.offset + duration)
             return AudioSyncEngine.segment(all, start: Int((src.offset * rate).rounded()), count: Int(duration * rate))
@@ -200,16 +225,16 @@ enum Transcriber {
     private static func writeWAV16(_ x: [Float], rate: Double, to url: URL) throws {
         // The mono downmix sums L+R, so a hot master peaks well above 1 and 16-bit hard-clips it into noise
         // the recognizer can't read (12% of samples on a -4 LUFS master). Scale to a 0.9 peak first.
-        let peak = x.reduce(0) { max($0, abs($1)) }
-        let x = peak > 0.9 ? x.map { $0 * (0.9 / peak) } : x
+        let peak = vDSP.maximumMagnitude(x)
+        let scaled = peak > 0.9 ? vDSP.multiply(0.9 / peak, x) : x
         let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
         let file = try AVAudioFile(forWriting: url, settings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
             AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
         ], commonFormat: .pcmFormatFloat32, interleaved: false)
-        let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(x.count))!
-        buf.frameLength = AVAudioFrameCount(x.count)
-        x.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: x.count) }
+        let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(scaled.count))!
+        buf.frameLength = AVAudioFrameCount(scaled.count)
+        scaled.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: scaled.count) }
         try file.write(from: buf)
     }
 
@@ -223,29 +248,45 @@ enum Transcriber {
         p.standardOutput = FileHandle.nullDevice
         let log = LockedLog()
         err.fileHandleForReading.readabilityHandler = { h in
-            guard let s = String(data: h.availableData, encoding: .utf8), !s.isEmpty else { return }
+            let data = h.availableData
+            guard !data.isEmpty else { h.readabilityHandler = nil; return }
+            guard let s = String(data: data, encoding: .utf8), !s.isEmpty else { return }
             log.append(s)
             if let r = s.range(of: #"progress =\s*(\d+)%"#, options: .regularExpression),
-               let n = Double(s[r].filter(\.isNumber)) { progress(n / 100) }
+               let n = Double(s[r].filter(\.isNumber)) { progress(min(1, max(0, n / 100))) }
         }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
                 p.terminationHandler = { p in
                     err.fileHandleForReading.readabilityHandler = nil
-                    if p.terminationStatus == 0 { c.resume() } else {
+                    if log.cancelled {
+                        c.resume(throwing: CancellationError())
+                    } else if p.terminationStatus == 0 {
+                        c.resume()
+                    } else {
                         let tail = log.text.split(separator: "\n").suffix(2).joined(separator: " ")
                         c.resume(throwing: Failure.whisper(tail.isEmpty ? "exit \(p.terminationStatus)" : tail))
                     }
                 }
-                do { try p.run() } catch { p.terminationHandler = nil; c.resume(throwing: error) }
+                do { try p.run() } catch {
+                    err.fileHandleForReading.readabilityHandler = nil
+                    p.terminationHandler = nil
+                    c.resume(throwing: error)
+                }
             }
-        } onCancel: { p.terminate() }
+        } onCancel: {
+            log.markCancelled()
+            p.terminate()
+        }
     }
 
     private final class LockedLog: @unchecked Sendable {
         private let lock = NSLock()
         private var s = ""
+        private var _cancelled = false
         func append(_ x: String) { lock.lock(); s += x; if s.count > 8000 { s = String(s.suffix(4000)) }; lock.unlock() }
         var text: String { lock.lock(); defer { lock.unlock() }; return s }
+        var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return _cancelled }
+        func markCancelled() { lock.lock(); _cancelled = true; lock.unlock() }
     }
 }

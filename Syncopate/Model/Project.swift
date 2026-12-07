@@ -58,6 +58,9 @@ struct Project: Codable, Hashable, Sendable {
     var captionStyle = CaptionStyle.rise
     var captionPosition = CaptionPosition.lower
     var captionSize = 1.0
+    var fx: Set<FX> = []
+    var fxIntensity = 0.75
+    var fxSpeed = 1.0
 
     init() {}
 
@@ -68,6 +71,7 @@ struct Project: Codable, Hashable, Sendable {
         clips = v(.clips, clips); tracks = v(.tracks, tracks); landscape = v(.landscape, landscape)
         captions = v(.captions, captions); captionStyle = v(.captionStyle, captionStyle)
         captionPosition = v(.captionPosition, captionPosition); captionSize = v(.captionSize, captionSize)
+        fx = v(.fx, fx); fxIntensity = v(.fxIntensity, fxIntensity); fxSpeed = v(.fxSpeed, fxSpeed)
     }
 
     var duration: Double { clips.map(\.end).max() ?? 0 }

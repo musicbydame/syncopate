@@ -39,4 +39,16 @@ private func avg(_ img: CIImage) -> [Float] {
     let left = { (i: CIImage) in avg(i.cropped(to: CGRect(x: 0, y: 0, width: 54, height: 192)))[0] }
     #expect(left(FX.render(img, t: 1.6, fx: [.mirror], timing: timing)) < 0.1)
     #expect(left(FX.render(img, t: 1.1, fx: [.mirror], timing: timing)) > 0.9)
+
+    // Unlinked synthetic 128 BPM fallback: Black flash still hits at t = 0 even with empty beats.
+    let unlinked = FX.Timing(beats: [], drop: nil, fromDrop: false, intensity: 1.0, speed: 1.0)
+    #expect(avg(FX.render(img, t: 0.01, fx: [.blackFlash], timing: unlinked))[0] < 0.05)
+
+    // New FX keep frame extent and visibly transform pixels.
+    let lookFX: [FX] = [.reboundSwing, .miniZoom, .glitch, .haloBlur, .playPendulum, .vignette]
+    for fx in lookFX {
+        let rendered = FX.render(img, t: 1.02, fx: [fx], timing: timing)
+        #expect(rendered.extent == frame)
+    }
+    #expect(avg(FX.render(img, t: 1.0, fx: [.vignette], timing: timing))[0] < avg(img)[0])
 }

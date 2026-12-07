@@ -18,6 +18,7 @@ struct CaptionsInspectorView: View {
     @State private var lyrics: String?
     @State private var lyricsInput = ""
     @FocusState private var focused: CaptionLine.ID?
+    @FocusState private var lyricsFocused: Bool
 
     private var edit: ClipEdit { clip.edit }
     private var model: Transcriber.Model { Transcriber.model(modelID) }
@@ -31,7 +32,9 @@ struct CaptionsInspectorView: View {
             layoutGroup
             linesGroup
         }
-        .onChange(of: focused) { _, f in playback.typing = f != nil }
+        .onChange(of: focused) { _, _ in playback.typing = focused != nil || lyricsFocused }
+        .onChange(of: lyricsFocused) { _, _ in playback.typing = focused != nil || lyricsFocused }
+        .onChange(of: clip.id) { _, _ in error = nil }
         .onChange(of: lyricsKey, initial: true) { _, k in lyrics = (UserDefaults.standard.dictionary(forKey: Prefs.lyrics) as? [String: String])?[k] }
         .onDisappear { playback.typing = false }
     }
@@ -113,6 +116,7 @@ struct CaptionsInspectorView: View {
                 TextField("Paste a Genius link or the lyrics", text: $lyricsInput, axis: .vertical)
                     .textFieldStyle(.roundedBorder).lineLimit(1...4)
                     .font(Theme.Fonts.body(12))
+                    .focused($lyricsFocused)
                     .onSubmit { linkLyrics() }
                 MiniPillButton(title: "Link") { linkLyrics() }
                     .disabled(job != nil || lyricsInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -142,35 +146,49 @@ struct CaptionsInspectorView: View {
         guard !s.isEmpty else { return }
         if Genius.isLink(s) {
             job?.cancel()
+            let key = lyricsKey
             job = Task {
+                var handoff = false
+                defer { if !Task.isCancelled && !handoff { job = nil } }
                 jobLabel = "Reading lyrics from Genius…"
                 jobProgress = 0
                 do {
                     let text = try await Genius.lyrics(s)
-                    job = nil
-                    setLyrics(text)
+                    guard !Task.isCancelled else { return }
+                    setLyrics(text, for: key)
                     lyricsInput = ""
-                    transcribe()
+                    lyricsFocused = false
+                    handoff = true
+                    transcribe(lyricsOverride: text)
+                } catch is CancellationError {
                 } catch {
-                    job = nil
-                    if !(error is CancellationError) { self.error = error.localizedDescription }
+                    if !Task.isCancelled { self.error = error.localizedDescription }
                 }
             }
-        } else if s.hasPrefix("http") {
+        } else if s.lowercased().hasPrefix("http://") || s.lowercased().hasPrefix("https://") {
             error = "That's not a Genius link. Paste a genius.com lyrics page, or the lyrics text."
         } else if Lyrics.words(s).count >= 4 {
             setLyrics(s)
             lyricsInput = ""
-            transcribe()
+            lyricsFocused = false
+            transcribe(lyricsOverride: s)
         } else {
             error = "Paste a Genius link or the full lyrics."
         }
     }
 
-    private func transcribe() {
+    private func setLyrics(_ text: String?, for key: String) {
+        var all = UserDefaults.standard.dictionary(forKey: Prefs.lyrics) as? [String: String] ?? [:]
+        all[key] = text
+        UserDefaults.standard.set(all, forKey: Prefs.lyrics)
+        if key == lyricsKey { lyrics = text }
+    }
+
+    private func transcribe(lyricsOverride: String? = nil) {
         job?.cancel()  // a second run alongside the first fought over the result and the progress bar
         error = nil
         let id = clip.id, clip = clip, m = model
+        let linkedLyrics = lyricsOverride ?? lyrics
         let words = dictionary.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         job = Task {
             defer { if !Task.isCancelled { job = nil } }  // a cancelled run must not clear its replacement
@@ -179,14 +197,16 @@ struct CaptionsInspectorView: View {
                     Task { @MainActor in jobLabel = label; jobProgress = p }
                 }
                 guard !Task.isCancelled else { return }
-                let aligned = lyrics.flatMap { Lyrics.align(result, to: $0) }
+                let aligned = linkedLyrics.flatMap { Lyrics.align(result, to: $0) }
                 let lines = aligned ?? Captions.group(result)
                 withAnimation(Theme.Motion.enter) { queue.updateEdit(id) { $0.captions = lines } }
-                if lines.isEmpty { error = "No vocals found. Add lines by hand below." }
-                else if lyrics != nil, aligned == nil { error = "The linked lyrics didn't match what's sung in this clip, so these are the heard words." }
+                if self.clip.id == id {
+                    if lines.isEmpty { error = "No vocals found. Add lines by hand below." }
+                    else if linkedLyrics != nil, aligned == nil { error = "The linked lyrics didn't match what's sung in this clip, so these are the heard words." }
+                }
             } catch is CancellationError {
             } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
+                if !Task.isCancelled && self.clip.id == id { self.error = error.localizedDescription }
             }
         }
     }
@@ -388,7 +408,9 @@ private struct LineField: View {
             .focused(focused, equals: line.id)
             .onSubmit { focused.wrappedValue = nil }
             .onAppear { draft = line.text }
-            .onChange(of: draft) { _, v in if v != line.text { commit(line.retexted(v)) } }
+            .onChange(of: draft) { _, v in
+                if v.split(whereSeparator: \.isWhitespace).joined(separator: " ") != line.text { commit(line.retexted(v)) }
+            }
             .onChange(of: line.text) { _, v in if focused.wrappedValue != line.id { draft = v } }
     }
 }

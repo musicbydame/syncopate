@@ -62,6 +62,8 @@ struct ClipEdit: Codable, Sendable, Hashable {
     var fx: Set<FX> = []
     /// Beat FX only kick in at the drop (when one is detected), so the intro stays clean.
     var fxFromDrop = true
+    var fxIntensity = 0.75
+    var fxSpeed = 1.0
 
     init() {}
 
@@ -75,6 +77,7 @@ struct ClipEdit: Codable, Sendable, Hashable {
         captionPosition = v(.captionPosition, captionPosition); captionSize = v(.captionSize, captionSize)
         vocalPath = v(.vocalPath, vocalPath)
         fx = v(.fx, fx); fxFromDrop = v(.fxFromDrop, fxFromDrop)
+        fxIntensity = v(.fxIntensity, fxIntensity); fxSpeed = v(.fxSpeed, fxSpeed)
     }
 }
 

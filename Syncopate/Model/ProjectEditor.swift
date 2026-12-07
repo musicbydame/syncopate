@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import CoreImage
 import Observation
 import SwiftUI
 
@@ -35,7 +36,7 @@ final class ProjectEditor {
     init() {
         if let data = try? Data(contentsOf: Self.file), let p = try? JSONDecoder().decode(Project.self, from: data) { project = p }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] t in
-            MainActor.assumeIsolated { self?.time = t.seconds }
+            MainActor.assumeIsolated { if t.seconds.isFinite { self?.time = t.seconds } }
         }
         statusObserver = player.observe(\.timeControlStatus) { [weak self] p, _ in
             let playing = p.timeControlStatus != .paused
@@ -50,7 +51,12 @@ final class ProjectEditor {
 
     // MARK: Edits
 
-    /// The one way the project changes: snapshot for undo, save, rebuild the player.
+    private static func needsRebuild(_ a: Project, _ b: Project) -> Bool {
+        a.clips != b.clips || a.tracks != b.tracks || a.landscape != b.landscape
+            || a.fx != b.fx || a.fxIntensity != b.fxIntensity || a.fxSpeed != b.fxSpeed
+    }
+
+    /// The one way the project changes: snapshot for undo, save, and rebuild the player only when video/audio layout changed.
     func change(key: String? = nil, _ f: (inout Project) -> Void) {
         let before = project
         f(&project)
@@ -61,23 +67,25 @@ final class ProjectEditor {
         }
         lastKey = key
         redoStack = []
-        commit()
+        commit(rebuild: Self.needsRebuild(project, before))
     }
 
     func undo() {
         guard let p = undoStack.popLast() else { return }
-        redoStack.append(project)
+        let before = project
+        redoStack.append(before)
         project = p
         lastKey = nil
-        commit()
+        commit(rebuild: Self.needsRebuild(project, before))
     }
 
     func redo() {
         guard let p = redoStack.popLast() else { return }
-        undoStack.append(project)
+        let before = project
+        undoStack.append(before)
         project = p
         lastKey = nil
-        commit()
+        commit(rebuild: Self.needsRebuild(project, before))
     }
 
     func update(_ id: TrackClip.ID, key: String? = nil, _ f: (inout TrackClip) -> Void) {
@@ -173,8 +181,8 @@ final class ProjectEditor {
             defer { if !Task.isCancelled { captionJob = nil; captionStatus = nil } }
             do {
                 let words = try await Transcriber.auto(label: label, vad: false, model: model, dictionary: dictionary,
-                                                       pcm: { rate in try await Self.mixdown(audio, rate: rate) }) { l, p in
-                    Task { @MainActor [weak self] in if self?.captionJob != nil { self?.captionStatus = (l, p) } }
+                                                       pcm: { rate in try await Self.mixdown(audio, rate: rate) }) { [weak self = self] l, p in
+                    Task { @MainActor in if self?.captionJob != nil { self?.captionStatus = (l, p) } }
                 }
                 guard !Task.isCancelled else { return }
                 let lines = Captions.group(words)
@@ -221,15 +229,22 @@ final class ProjectEditor {
         out.audioMix = b.audio
         reader.add(out)
         guard reader.startReading() else { throw reader.error ?? Transcriber.Failure.noAudio }
-        var x = [Float](repeating: 0, count: Int(b.composition.duration.seconds * rate))
+        var x = [Float](repeating: 0, count: Int((b.composition.duration.seconds * rate).rounded(.up)))
         while let buf = out.copyNextSampleBuffer() {
             try Task.checkCancellation()
             guard let block = buf.dataBuffer else { continue }
             let n = CMBlockBufferGetDataLength(block) / 4
+            guard n > 0 else { continue }
             let at = Int((buf.presentationTimeStamp.seconds * rate).rounded())
-            var chunk = [Float](repeating: 0, count: n)
-            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: n * 4, destination: &chunk)
-            for (k, v) in chunk.enumerated() where at + k >= 0 && at + k < x.count { x[at + k] = v }
+            let dstStart = max(0, at)
+            let dstEnd = min(x.count, at + n)
+            guard dstStart < dstEnd else { continue }
+            let srcOffset = (dstStart - at) * 4
+            let copyBytes = (dstEnd - dstStart) * 4
+            x.withUnsafeMutableBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                _ = CMBlockBufferCopyDataBytes(block, atOffset: srcOffset, dataLength: copyBytes, destination: base + dstStart * 4)
+            }
         }
         if reader.status == .failed { throw reader.error ?? Transcriber.Failure.noAudio }
         return x
@@ -254,12 +269,12 @@ final class ProjectEditor {
 
     // MARK: Build
 
-    private func commit() {
+    private func commit(rebuild: Bool = true) {
         if let data = try? JSONEncoder().encode(project) {
             try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: Self.file, options: .atomic)
         }
-        scheduleBuild()
+        if rebuild { scheduleBuild() }
     }
 
     /// Debounced so slider drags don't rebuild the composition on every tick.
@@ -351,26 +366,43 @@ final class ProjectEditor {
         let edges = Set(p.clips.flatMap { [sec($0.start), sec($0.end)] }).filter { $0 > .zero && $0 < total }
         let cuts = [CMTime.zero] + edges.sorted() + [total]
         let order = videoTracks.sorted { $0.key > $1.key }  // first layer instruction draws on top
-        var instructions: [AVVideoCompositionInstruction] = []
-        for (a, b) in zip(cuts, cuts.dropFirst()) where b > a {
-            let mid = (a + b).seconds / 2
-            let ins = AVMutableVideoCompositionInstruction()
-            ins.timeRange = CMTimeRange(start: a, end: b)
-            ins.layerInstructions = order.map { track, t in
-                let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: t)
-                if let f = frames.first(where: { $0.clip.track == track && $0.clip.start <= mid && mid < $0.clip.end }) {
-                    layer.setTransform(f.transform, at: a)
-                } else {
-                    layer.setOpacity(0, at: a)
-                }
-                return layer
-            }
-            instructions.append(ins)
-        }
         let video = AVMutableVideoComposition()
         video.renderSize = canvas
         video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
-        video.instructions = instructions
+        if p.fx.isEmpty {
+            var instructions: [AVVideoCompositionInstruction] = []
+            for (a, b) in zip(cuts, cuts.dropFirst()) where b > a {
+                let mid = (a + b).seconds / 2
+                let ins = AVMutableVideoCompositionInstruction()
+                ins.timeRange = CMTimeRange(start: a, end: b)
+                ins.layerInstructions = order.map { track, t in
+                    let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: t)
+                    if let f = frames.first(where: { $0.clip.track == track && $0.clip.start <= mid && mid < $0.clip.end }) {
+                        layer.setTransform(f.transform, at: a)
+                    } else {
+                        layer.setOpacity(0, at: a)
+                    }
+                    return layer
+                }
+                instructions.append(ins)
+            }
+            video.instructions = instructions
+        } else {
+            let timing = FX.Timing(beats: [], drop: nil, fromDrop: false, intensity: p.fxIntensity, speed: p.fxSpeed)
+            var instructions: [EditorFXInstruction] = []
+            for (a, b) in zip(cuts, cuts.dropFirst()) where b > a {
+                let mid = (a + b).seconds / 2
+                // Bottom-to-top draw order for CoreImage compositing.
+                let layers: [(trackID: CMPersistentTrackID, transform: CGAffineTransform)] = order.reversed().compactMap { track, t in
+                    guard let f = frames.first(where: { $0.clip.track == track && $0.clip.start <= mid && mid < $0.clip.end }) else { return nil }
+                    return (t.trackID, f.transform)
+                }
+                instructions.append(EditorFXInstruction(timeRange: CMTimeRange(start: a, end: b), canvas: canvas,
+                                                        layers: layers, fx: p.fx, timing: timing))
+            }
+            video.customVideoCompositorClass = EditorFXCompositor.self
+            video.instructions = instructions
+        }
         return Built(composition: comp, video: video, audio: mix)
     }
 
@@ -400,7 +432,67 @@ final class ProjectEditor {
         if !project.captions.isEmpty { overlay = { @MainActor @Sendable t in Self.captionFrame(project, size: size, time: t) } }
         try await Exporter.render(b.composition, video: b.video, audio: b.audio,
                                   timeRange: CMTimeRange(start: .zero, duration: b.composition.duration),
-                                  settings: settings, to: out, overlay: overlay) { p in Task { @MainActor [weak self] in self?.exportProgress = p } }
+                                  settings: settings, to: out, overlay: overlay) { [weak self] p in Task { @MainActor in self?.exportProgress = p } }
         return out
+    }
+}
+
+/// Carries multi-track layout + FX settings into `EditorFXCompositor` for both preview and export.
+private final class EditorFXInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
+    let timeRange: CMTimeRange
+    let enablePostProcessing = false
+    let containsTweening = true
+    let requiredSourceTrackIDs: [NSValue]?
+    let passthroughTrackID: CMPersistentTrackID = kCMPersistentTrackID_Invalid
+    let canvas: CGSize
+    let layers: [(trackID: CMPersistentTrackID, transform: CGAffineTransform)]
+    let fx: Set<FX>
+    let timing: FX.Timing
+
+    init(timeRange: CMTimeRange, canvas: CGSize, layers: [(trackID: CMPersistentTrackID, transform: CGAffineTransform)],
+         fx: Set<FX>, timing: FX.Timing) {
+        self.timeRange = timeRange
+        self.canvas = canvas
+        self.layers = layers
+        self.fx = fx
+        self.timing = timing
+        self.requiredSourceTrackIDs = layers.map { NSNumber(value: $0.trackID) }
+    }
+}
+
+/// Composites stacked tracks with CoreImage and applies `FX.render`, so Editor preview and export match frame-for-frame.
+private final class EditorFXCompositor: NSObject, AVVideoCompositing {
+    private let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+
+    var sourcePixelBufferAttributes: [String: any Sendable]? {
+        [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+    }
+
+    var requiredPixelBufferAttributesForRenderContext: [String: any Sendable] {
+        [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+    }
+
+    func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
+
+    func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
+        guard let ins = request.videoCompositionInstruction as? EditorFXInstruction,
+              let dst = request.renderContext.newPixelBuffer() else {
+            return request.finish(with: CocoaError(.fileReadUnknown))
+        }
+        let rect = CGRect(origin: .zero, size: ins.canvas)
+        var composed = CIImage(color: .black).cropped(to: rect)
+        let flipCanvas = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: ins.canvas.height)
+        for layer in ins.layers {
+            guard let pb = request.sourceFrame(byTrackID: layer.trackID) else { continue }
+            let src = CIImage(cvPixelBuffer: pb)
+            // Convert bottom-left CoreImage coords → top-left AVFoundation coords → apply layer transform → back to bottom-left.
+            let flipSrc = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: src.extent.height)
+            let matrix = flipSrc.concatenating(layer.transform).concatenating(flipCanvas)
+            let placed = src.transformed(by: matrix).cropped(to: rect)
+            composed = placed.composited(over: composed)
+        }
+        let out = FX.render(composed, t: request.compositionTime.seconds, fx: ins.fx, timing: ins.timing).cropped(to: rect)
+        ci.render(out, to: dst, bounds: rect, colorSpace: nil)
+        request.finish(withComposedVideoFrame: dst)
     }
 }

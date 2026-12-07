@@ -38,13 +38,17 @@ enum AudioSyncEngine {
         reader.add(out)
         guard reader.startReading() else { throw reader.error ?? SyncError.noAudio }
         var samples: [Float] = []
+        if let end, end > 0 { samples.reserveCapacity(Int(end * sampleRate)) }
         while let buf = out.copyNextSampleBuffer() {
+            try Task.checkCancellation()
             guard let block = CMSampleBufferGetDataBuffer(buf) else { continue }
             let len = CMBlockBufferGetDataLength(block)
+            let count = len / 4
+            guard count > 0 else { continue }
             let start = samples.count
-            samples.append(contentsOf: repeatElement(0, count: len / 4))
+            samples.append(contentsOf: repeatElement(0, count: count))
             samples.withUnsafeMutableBytes { raw in
-                _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: len, destination: raw.baseAddress! + start * 4)
+                _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count * 4, destination: raw.baseAddress! + start * 4)
             }
         }
         if reader.status == .failed { throw reader.error ?? SyncError.noAudio }
@@ -210,10 +214,11 @@ enum AudioSyncEngine {
         guard !absGated.isEmpty else { return (-70, tp) }
         let rel = lk(absGated.reduce(0, +) / Double(absGated.count)) - 10
         let gated = absGated.filter { lk($0) > rel }
-        return (lk(gated.reduce(0, +) / Double(gated.count)), tp)
+        let final = gated.isEmpty ? absGated : gated
+        return (lk(final.reduce(0, +) / Double(final.count)), tp)
     }
 
-    /// dBTP via 4× windowed-sinc interpolation.
+    /// dBTP via 4× windowed-sinc polyphase interpolation (avoids 4× zero-stuffed allocation).
     static func truePeak(_ x: [Float]) -> Double {
         guard !x.isEmpty else { return -120 }
         let l = 4, taps = 49
@@ -222,10 +227,17 @@ enum AudioSyncEngine {
             let sinc = t == 0 ? 1 : sin(.pi * t) / (.pi * t)
             return Float(sinc * (0.5 - 0.5 * cos(2 * .pi * Double(n) / Double(taps - 1))))
         }
-        var up = [Float](repeating: 0, count: x.count * l + taps)
-        for i in x.indices { up[i * l + taps / 2] = x[i] }
-        let p = max(vDSP.maximumMagnitude(vDSP.convolve(up, withKernel: h)), vDSP.maximumMagnitude(x))
-        return 20 * log10(max(Double(p), 1e-6))
+        // Phase 0 is exact original samples (sinc = 1 at 0, 0 at non-zero integers); phases 1..3 are the 3 fractional offsets.
+        var peak = vDSP.maximumMagnitude(x)
+        let pad = taps / (2 * l) + 1
+        var padded = [Float](repeating: 0, count: x.count + 2 * pad)
+        padded.replaceSubrange(pad..<(pad + x.count), with: x)
+        for phase in 1..<l {
+            let sub = stride(from: phase, to: taps, by: l).map { h[$0] }
+            guard padded.count >= sub.count else { continue }
+            peak = max(peak, vDSP.maximumMagnitude(vDSP.convolve(padded, withKernel: sub)))
+        }
+        return 20 * log10(max(Double(peak), 1e-6))
     }
 
     /// `count` samples starting at `start` (may be negative / past the end; zero-padded).

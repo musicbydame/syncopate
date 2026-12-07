@@ -93,3 +93,30 @@ private func w(_ t: String, _ s: Double, _ e: Double) -> CaptionWord { CaptionWo
     let words = ["then", "I", "layer", "the", "vocal", "chop"].enumerated().map { w($1, Double($0) * 0.3, Double($0) * 0.3 + 0.3) }
     #expect(Captions.group(words).map(\.text) == ["then I layer", "the vocal chop"])
 }
+
+@Test func spreadNeverProducesNegativeDurations() {
+    #expect(Captions.spread([], from: 1, to: 2).isEmpty)
+    let clamped = Captions.spread(["one", "two"], from: 5.0, to: 4.5)
+    #expect(clamped.count == 2)
+    #expect(clamped[0].start == 5.0 && clamped[0].end > clamped[0].start)
+    #expect(clamped[1].start >= clamped[0].end && clamped[1].end > clamped[1].start)
+}
+
+@Test func lyricsRecoverLeadingAndTrailingMisheardWords() {
+    let text = "[Chorus]\nLights go down when the bass drops\nHold on tight till the morning comes"
+    // Opening two words ("Lights go") misheard as "Mice oh", trailing word ("comes") misheard as "hum".
+    let heard = [
+        w("mice", 0.5, 0.7), w("oh", 0.7, 0.9),
+        w("down", 1.0, 1.3), w("when", 1.3, 1.5), w("the", 1.5, 1.7), w("bass", 1.7, 2.0), w("drops", 2.0, 2.4),
+        w("hold", 2.6, 2.9), w("on", 2.9, 3.1), w("tight", 3.1, 3.4), w("till", 3.4, 3.6), w("the", 3.6, 3.8), w("morning", 3.8, 4.2), w("hum", 4.2, 4.6),
+    ]
+    let lines = Lyrics.align(heard, to: text)!
+    let joined = lines.map(\.text).joined(separator: " ")
+    #expect(joined == "Lights go down when the bass drops Hold on tight till the morning comes")
+    #expect(lines.first?.start == 0.5)
+    for line in lines {
+        for word in line.words {
+            #expect(word.end > word.start)
+        }
+    }
+}

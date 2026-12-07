@@ -38,7 +38,7 @@ final class Playback {
 
     init() {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] t in
-            MainActor.assumeIsolated { self?.time = t.seconds }
+            MainActor.assumeIsolated { if t.seconds.isFinite { self?.time = t.seconds } }
         }
         statusObserver = player.observe(\.timeControlStatus) { [weak self] p, _ in
             let playing = p.timeControlStatus != .paused
@@ -259,7 +259,7 @@ final class Playback {
         try await Exporter.render(composition, video: video, audio: audio,
                                   timeRange: CMTimeRange(start: CMTime(seconds: trimIn, preferredTimescale: 600),
                                                          end: CMTime(seconds: trimOut, preferredTimescale: 600)),
-                                  settings: settings, to: out) { p in Task { @MainActor [weak self] in self?.exportProgress = p } }
+                                  settings: settings, to: out) { [weak self] p in Task { @MainActor in self?.exportProgress = p } }
         return out
     }
 
@@ -313,7 +313,8 @@ final class Playback {
     }
 
     nonisolated static func fxTiming(_ clip: Clip) -> FX.Timing {
-        FX.Timing(beats: clip.analysis?.grid?.beats ?? [], drop: clip.analysis?.grid?.drop, fromDrop: clip.edit.fxFromDrop)
+        FX.Timing(beats: clip.analysis?.grid?.beats ?? [], drop: clip.analysis?.grid?.drop,
+                  fromDrop: clip.edit.fxFromDrop, intensity: clip.edit.fxIntensity, speed: clip.edit.fxSpeed)
     }
 
     /// Pushes the clip's FX to the preview compositor; a paused frame is re-rendered by seeking in place.
@@ -346,7 +347,7 @@ private final class FXState: @unchecked Sendable {
 
     /// Returns whether anything changed.
     func set(_ fx: Set<FX>, _ timing: FX.Timing) -> Bool {
-        let k = "\(fx.map(\.rawValue).sorted())|\(timing.beats.count)|\(timing.beats.first ?? 0)|\(timing.drop ?? -1)|\(timing.fromDrop)"
+        let k = "\(fx.map(\.rawValue).sorted())|\(timing.beats.count)|\(timing.beats.first ?? 0)|\(timing.drop ?? -1)|\(timing.fromDrop)|\(timing.intensity)|\(timing.speed)"
         lock.lock(); defer { lock.unlock() }
         guard k != key else { return false }
         (self.fx, self.timing, key) = (fx, timing, k)

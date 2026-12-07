@@ -28,7 +28,7 @@ struct CaptionOverlay: View {
 
     /// The line on screen and its exit opacity. A line holds 0.6 s past its last word unless the next one starts.
     private func active() -> (CaptionLine, Double)? {
-        guard let i = lines.lastIndex(where: { $0.start <= time }) else { return nil }
+        guard let i = lines.lastIndex(where: { !$0.words.isEmpty && $0.start <= time }) else { return nil }
         let next = i + 1 < lines.count ? lines[i + 1].start : .infinity
         let until = min(next, lines[i].end + 0.6)
         guard time < until else { return nil }
@@ -117,7 +117,7 @@ private struct CaptionLineView: View {
     // A feathered edge wipes the line left to right, travelling through each word as it is sung.
     private var wipe: some View {
         let chars = words.map { Double($0.text.count + 1) }
-        let total = chars.reduce(0, +)
+        let total = max(chars.reduce(0, +), 1)
         let done = words.indices.reduce(0.0) { acc, i in
             let w = words[i].w
             return acc + chars[i] * clamp((t - w.start) / max(0.12, min(w.end - w.start, 0.5)))

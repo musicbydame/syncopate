@@ -190,21 +190,88 @@ private struct EditorStage: View {
     }
 }
 
-/// Clip | Captions tabs. Picking a clip on the timeline switches to Clip.
+/// Clip | Captions | FX tabs. Picking a clip on the timeline switches to Clip.
 private struct EditorInspector: View {
     @Environment(ProjectEditor.self) private var editor
     @State private var tab = "clip"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            GlassSegmentBar(options: [("clip", "Clip"), ("captions", "Captions")], selection: $tab)
+            GlassSegmentBar(options: [("clip", "Clip"), ("captions", "Captions"), ("fx", "FX")], selection: $tab)
                 .padding(.horizontal, 12).frame(height: 50)
             Divider().overlay(Theme.line)
-            if tab == "clip" { ClipInspector() } else { EditorCaptionsPanel() }
+            switch tab {
+            case "clip": ClipInspector()
+            case "captions": EditorCaptionsPanel()
+            default: EditorFXPanel()
+            }
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .editorPanel()
         .onChange(of: editor.selection) { _, id in if id != nil { tab = "clip" } }
+    }
+}
+
+/// CapCut-style FX applied to the whole Editor timeline (preview + export).
+private struct EditorFXPanel: View {
+    @Environment(ProjectEditor.self) private var editor
+
+    var body: some View {
+        let p = editor.project
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Running at 128 BPM").font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.muted)
+                        Spacer()
+                        if !p.fx.isEmpty {
+                            MiniPillButton(title: "Clear", warning: true) { editor.change { $0.fx = [] } }
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Text("Intensity").font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
+                        Slider(value: Binding(
+                            get: { editor.project.fxIntensity },
+                            set: { v in editor.change(key: "fxIntensity") { $0.fxIntensity = v } }),
+                               in: 0.25...1.5)
+                            .tint(Theme.accent)
+                        Text("\(Int((p.fxIntensity * 100).rounded()))%")
+                            .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted).frame(width: 38, alignment: .trailing)
+                    }
+                    HStack {
+                        Text("Rate").font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
+                        Spacer()
+                        GlassSegmentBar(options: [(0.5, "½×"), (1.0, "1×"), (2.0, "2×")], selection: Binding(
+                            get: { p.fxSpeed },
+                            set: { v in editor.change { $0.fxSpeed = v } }))
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.surface2))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line))
+
+                ForEach(FX.Category.allCases, id: \.self) { cat in
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(cat.rawValue.uppercased())
+                            .font(Theme.Fonts.mono(10.5, weight: .medium))
+                            .foregroundStyle(Theme.faint).tracking(0.8)
+                        ForEach(FX.allCases.filter { $0.category == cat && $0 != .colorDrop }, id: \.self) { fx in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(fx.title).font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+                                    Text(fx.help).font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.faint)
+                                }
+                                Spacer(minLength: 4)
+                                GlassSwitch(isOn: Binding(
+                                    get: { p.fx.contains(fx) },
+                                    set: { on in editor.change { if on { $0.fx.insert(fx) } else { $0.fx.remove(fx) } } }))
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
     }
 }
 
@@ -300,8 +367,11 @@ private struct CaptionRow: View {
             TextField("", text: $draft)
                 .textFieldStyle(.roundedBorder).font(Theme.Fonts.body(12))
                 .focused(focused, equals: line.id)
+                .onSubmit { focused.wrappedValue = nil }
                 .onChange(of: draft) { _, v in
-                    if v.trimmingCharacters(in: .whitespaces) != line.text { editor.editCaption(line.id, key: "text") { $0.retexted(v) } }
+                    if v.split(whereSeparator: \.isWhitespace).joined(separator: " ") != line.text {
+                        editor.editCaption(line.id, key: "text") { $0.retexted(v) }
+                    }
                 }
             Button { editor.deleteCaption(line.id) } label: { Image(systemName: "minus.circle") }
                 .buttonStyle(.plain).foregroundStyle(Theme.muted)
