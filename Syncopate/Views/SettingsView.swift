@@ -79,7 +79,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var captions: some View {
-        labeled("Whisper model") {
+        labeled("Whisper model (macOS 15 only)") {
             GlassSegmentBar(options: Transcriber.models.map { ($0.id, $0.title) }, selection: $whisperModel)
         }
         labeled("Default preset") {

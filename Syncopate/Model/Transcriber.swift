@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Speech
 
 /// Local whisper.cpp (`whisper-cli`, `brew install whisper-cpp`) with DTW token timing. Fully offline once the model is on disk.
 enum Transcriber {
@@ -117,6 +118,56 @@ enum Transcriber {
             if !inClip.isEmpty { return Captions.applyDictionary(inClip, dictionary) }
         }
         return []
+    }
+
+    /// Apple's on-device SpeechTranscriber. On music it times words where they're sung (whisper spread them over the
+    /// whole clip) and returns nothing for instrumentals (whisper made up lines). Word times are clip seconds.
+    @available(macOS 26, *)
+    static func transcribeOnDevice(_ clip: Clip, dictionary: [String],
+                                   status: @escaping @Sendable (String, Double) -> Void) async throws -> [CaptionWord] {
+        guard let duration = clip.duration else { throw Failure.noAudio }
+        let src = source(for: clip)
+        let rate = 16000.0
+        let all = try await AudioSyncEngine.readMono(src.url, sampleRate: rate, upTo: src.offset + duration)
+        let pcm = AudioSyncEngine.segment(all, start: Int((src.offset * rate).rounded()), count: Int(duration * rate))
+        guard pcm.contains(where: { abs($0) > 1e-4 }) else { throw Failure.noAudio }
+
+        let locale = await SpeechTranscriber.supportedLocale(equivalentTo: .current) ?? Locale(identifier: "en-US")
+        let t = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+        if let req = try await AssetInventory.assetInstallationRequest(supporting: [t]) {
+            status("Downloading Apple speech model (once)", 0)
+            try await req.downloadAndInstall()
+        }
+        status("Listening to \(src.label.lowercased())…", 0)
+
+        let wav = FileManager.default.temporaryDirectory.appendingPathComponent("syncopate-\(UUID().uuidString).wav")
+        try writeWAV16(pcm, rate: rate, to: wav)
+        defer { try? FileManager.default.removeItem(at: wav) }
+
+        let analyzer = SpeechAnalyzer(modules: [t])
+        let collect = Task {
+            var words: [CaptionWord] = []
+            for try await r in t.results {
+                for run in r.text.runs {
+                    guard let tr = run.audioTimeRange else { continue }
+                    let text = String(r.text[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard text.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
+                    words.append(CaptionWord(text: text, start: tr.start.seconds, end: min(tr.end.seconds, duration)))
+                }
+                status("Listening to \(src.label.lowercased())…", min(r.range.end.seconds / duration, 1))
+            }
+            return words
+        }
+        try await withTaskCancellationHandler {
+            let file = try AVAudioFile(forReading: wav)
+            if let last = try await analyzer.analyzeSequence(from: file) {
+                try await analyzer.finalizeAndFinish(through: last)
+            } else {
+                await analyzer.cancelAndFinishNow()
+            }
+        } onCancel: { collect.cancel() }
+        let words = try await collect.value.filter { $0.start < duration }
+        return Captions.applyDictionary(words, dictionary)
     }
 
     private static func writeWAV16(_ x: [Float], rate: Double, to url: URL) throws {

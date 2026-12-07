@@ -91,20 +91,27 @@ struct CaptionsInspectorView: View {
         job = Task {
             defer { job = nil }
             do {
-                if Transcriber.cli == nil {
-                    jobLabel = "Installing Whisper with Homebrew (once, a few minutes)"
+                let result: [CaptionWord]
+                if #available(macOS 26, *) {
+                    result = try await Transcriber.transcribeOnDevice(clip, dictionary: words) { label, p in
+                        Task { @MainActor in jobLabel = label; jobProgress = p }
+                    }
+                } else {
+                    if Transcriber.cli == nil {
+                        jobLabel = "Installing Whisper with Homebrew (once, a few minutes)"
+                        jobProgress = 0
+                        try await Transcriber.installCLI()
+                    }
+                    if !Transcriber.hasModel(m) {
+                        jobLabel = "Downloading Whisper \(m.title) (\(m.size), once)"
+                        jobProgress = 0
+                        try await Transcriber.download(m) { p in Task { @MainActor in jobProgress = p } }
+                    }
+                    jobLabel = "Listening to \(Transcriber.source(for: clip).label.lowercased())…"
                     jobProgress = 0
-                    try await Transcriber.installCLI()
-                }
-                if !Transcriber.hasModel(m) {
-                    jobLabel = "Downloading Whisper \(m.title) (\(m.size), once)"
-                    jobProgress = 0
-                    try await Transcriber.download(m) { p in Task { @MainActor in jobProgress = p } }
-                }
-                jobLabel = "Listening to \(Transcriber.source(for: clip).label.lowercased())…"
-                jobProgress = 0
-                let result = try await Transcriber.transcribe(clip, model: m, dictionary: words) { p in
-                    Task { @MainActor in jobProgress = p }
+                    result = try await Transcriber.transcribe(clip, model: m, dictionary: words) { p in
+                        Task { @MainActor in jobProgress = p }
+                    }
                 }
                 guard !Task.isCancelled else { return }
                 let lines = Captions.group(result)
