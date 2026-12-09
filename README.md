@@ -32,7 +32,23 @@ Syncopate is being built in five phases. **Phases 1–4 (shell, audio sync, expo
 
 ### Auto Editor
 
-Choose a Cine3 workspace under **Settings → Auto Editor**, then select **Auto Editor → Build Rough Cut**. Syncopate appends centered excerpts from MOV, MP4 and M4V files directly in `raws/` to the Editor timeline as a single undoable edit. Each excerpt lasts up to three seconds. Review and export the result in **Editor**.
+#### Set up a workspace
+
+For Syncopate’s built-in rough cuts, create a project folder with `raws/` and `output/` inside it. These commands also select the folder for the installed app:
+
+```sh
+workspace="$HOME/Movies/Syncopate Cine3"
+mkdir -p "$workspace/raws" "$workspace/output"
+defaults write com.musicbydame.syncopate cineWorkspace -string "$workspace"
+```
+
+You can also select the project folder in **Settings → Auto Editor → Cine3 workspace**. Choose the parent containing `raws/`. If Syncopate was open during command-line setup, reopen it to reload the preference.
+
+For the full Cine3 workstation, open Terminal **in the workspace folder** and run the [upstream Cine3 installer](https://github.com/usehoplite/cine3#start-a-project). It requires an Apple silicon Mac, Node.js 22 or newer, npm and Git. It installs or updates Homebrew production tools and initializes `cinescratch/` for editable work and agent instructions.
+
+#### Make the first cut
+
+Place source videos directly inside `raws/`, open Syncopate, and select **Auto Editor → Build Rough Cut**. Syncopate appends centered excerpts from MOV, MP4 and M4V files directly in `raws/` to the Editor timeline as a single undoable edit. Each excerpt lasts up to three seconds. Review and export the result in **Editor**.
 
 Enable **Allow agent CLI connection** in the same settings tab to let agents request that action with `open -b com.musicbydame.syncopate syncopate://auto-editor/rough-cut`. The command dispatches a request to the registered macOS app. The Auto Editor page shows the result. Auto Editor and its settings automatically detect installed agent CLIs. Enter instructions and send them directly from the app. Each request runs in the selected workspace and displays its response inline. Claude profiles are detected in sibling `.claude-*` or `.claude_*` configuration folders and in `~/.claude/profiles/`. Use **Add Claude profile** for a nonstandard location. **Add CLI** supports other executables that accept a prompt argument. Turning off the connection stops the active agent process and disables incoming requests. While enabled, other apps can also request cuts for the selected workspace.
 
