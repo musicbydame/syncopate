@@ -79,7 +79,8 @@ struct TimelineView: View {
                 .padding(.trailing, 16)
                 .overlay(alignment: .topLeading) {
                     if duration > 0 {
-                        Playhead()
+                        Playhead(time: min(playback.time, duration), x: x(min(playback.time, duration)))
+                            .padding(.top, 22)
                             .offset(x: x(min(playback.time, duration)) - 6)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
@@ -586,13 +587,26 @@ private struct Ruler: View {
     }
 }
 
-private struct Playhead: View {
+/// Playhead line with a lit timecode flag (`m:ss.ss`); shared by the sync and editor timelines.
+struct Playhead: View {
+    var time: Double
+    /// Playhead x inside its container; near the left edge the flag slides right so it isn't clipped.
+    var x: CGFloat = .infinity
+
     var body: some View {
         VStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 3).fill(Theme.accent).frame(width: 12, height: 14)
+            Text(String(format: "%d:%05.2f", Int(time) / 60, time.truncatingRemainder(dividingBy: 60)))
+                .font(Theme.Fonts.mono(11, weight: .semibold))
+                .foregroundStyle(Theme.accentInk)
+                .padding(.horizontal, 7)
+                .frame(height: 18)
+                .background(Capsule().fill(Theme.accent))
+                .overlay(Glass.shine)
+                .shadow(color: Theme.accent.opacity(0.5), radius: 6, y: 2)
+                .fixedSize()
+                .offset(x: max(0, 28 - x))  // shortcut: assumes a ~56 pt flag; fine until timecodes pass 9:59
             Rectangle().fill(Theme.accent).frame(width: 2)
         }
         .frame(width: 12)
-        .padding(.top, 26)
     }
 }

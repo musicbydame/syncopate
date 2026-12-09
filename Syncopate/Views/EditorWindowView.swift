@@ -130,7 +130,7 @@ private struct EditorStage: View {
 
     var body: some View {
         let canvas = editor.project.canvas
-        VStack(spacing: 0) {
+        ZStack(alignment: .bottom) {
             ZStack {
                 Color.black
                 ZStack {
@@ -154,15 +154,15 @@ private struct EditorStage: View {
                 Text(Timecode.smpte(editor.time)).foregroundStyle(Theme.slate)
                 Rectangle().fill(Theme.line2).frame(width: 1, height: 14)
                 Text(Timecode.smpte(editor.project.duration)).foregroundStyle(Theme.muted)
-                Spacer()
             }
             .font(Theme.Fonts.mono(13, weight: .medium))
             .buttonStyle(.plain)
             .foregroundStyle(Theme.slate)
-            .padding(.horizontal, 16)
-            .frame(height: 48)
-            .background(Theme.surface)
-            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+            .padding(.horizontal, 18)
+            .frame(height: 44)
+            .liquidGlass(in: Capsule(), tint: .black.opacity(0.3))
+            .environment(\.colorScheme, .dark)  // glass over footage reads light-on-dark in both themes
+            .padding(.bottom, 14)
         }
         .editorPanel()
     }
@@ -489,14 +489,14 @@ private struct EditorTimeline: View {
                         }
                         .padding(.horizontal, 12)
                         .frame(width: headerW, height: rulerH)
-                        .background(Theme.surface2)
+                        .background(Theme.surface2.opacity(0.4))
 
                         captionHeader
                         fxHeader
                         ForEach((0..<p.tracks).reversed(), id: \.self) { t in trackHeader(t) }
                     }
                     .frame(width: headerW, alignment: .top)
-                    .background(Theme.surface)
+                    .background(Theme.surface.opacity(0.35))
                     .overlay(alignment: .trailing) { Rectangle().fill(Theme.line2).frame(width: 1) }
 
                     // Right: scrollable time ruler + tracks + marquee selection + clips + playhead.
@@ -505,7 +505,7 @@ private struct EditorTimeline: View {
                             VStack(spacing: 0) {
                                 EditorRuler(zoom: Double(zoom))
                                     .frame(width: width, height: rulerH)
-                                    .background(Theme.surface2)
+                                    .background(Theme.surface2.opacity(0.4))
                                     .contentShape(Rectangle())
                                     .gesture(DragGesture(minimumDistance: 0).onChanged { editor.seek(Double($0.location.x / zoom)) })
                                 Rectangle().fill(Theme.surface3.opacity(0.65)).frame(width: width, height: capH)
@@ -554,12 +554,9 @@ private struct EditorTimeline: View {
                                     .allowsHitTesting(false)
                             }
                             // Playhead
-                            VStack(spacing: 0) {
-                                RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: 10, height: 10)
-                                Rectangle().fill(Theme.accent).frame(width: 2)
-                            }
-                            .frame(width: 10, height: totalH, alignment: .top)
-                            .offset(x: CGFloat(editor.time) * zoom - 5)
+                            Playhead(time: editor.time, x: CGFloat(editor.time) * zoom)
+                                .frame(height: totalH, alignment: .top)
+                                .offset(x: CGFloat(editor.time) * zoom - 6)
                             .allowsHitTesting(false)
                         }
                         .frame(width: width, height: totalH, alignment: .topLeading)
@@ -602,7 +599,7 @@ private struct EditorTimeline: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 38)
-        .background(Theme.surface)
+        .background(Theme.surface.opacity(0.35))
     }
 
     private var captionHeader: some View {
