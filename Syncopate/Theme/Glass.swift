@@ -22,7 +22,7 @@ enum Glass {
         }
     }
 
-    /// Corner radius scale for liquid glass: controls 8, cards 14, panels 20, pills capsule.
+    /// Liquid glass panel corner radius.
     static let panelRadius: CGFloat = 20
 
     static func panelFill(_ r: CGFloat = 4) -> some View {
@@ -37,11 +37,11 @@ enum Glass {
 
 extension View {
     /// Liquid glass surface: Apple's Liquid Glass on macOS 26+, blurred material with a lit rim on 15.
-    /// `tint` keeps dense panels legible over the aurora; `interactive` adds the press/hover lensing.
+    /// `tint` keeps dense panels legible over the aurora.
     @ViewBuilder
-    func liquidGlass<S: InsettableShape>(in shape: S, tint: Color? = Theme.surface.opacity(0.35), interactive: Bool = false) -> some View {
+    func liquidGlass<S: InsettableShape>(in shape: S, tint: Color? = Theme.surface.opacity(0.35)) -> some View {
         if #available(macOS 26.0, *) {
-            glassEffect(SwiftUI.Glass.regular.tint(tint).interactive(interactive), in: shape)
+            glassEffect(SwiftUI.Glass.regular.tint(tint), in: shape)
         } else {
             background(shape.fill(.ultraThinMaterial))
                 .background(shape.fill(tint ?? .clear))

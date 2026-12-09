@@ -72,19 +72,6 @@ enum Theme {
         )
     }
 
-    /// Subtle After Hours ambient glow layered over the window canvas.
-    static var sidebarGlow: LinearGradient {
-        LinearGradient(
-            stops: [
-                .init(color: adaptive(light: 0xB8DCFF, dark: 0x4622BC, lightOpacity: 0.24, darkOpacity: 0.16), location: 0),
-                .init(color: adaptive(light: 0x9EC4F2, dark: 0x2247E5, lightOpacity: 0.14, darkOpacity: 0.11), location: 0.55),
-                .init(color: adaptive(light: 0xB8DCFF, dark: 0x0066BC, lightOpacity: 0.08, darkOpacity: 0.08), location: 1.0),
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-    }
-
     // Four section / pillar colors (harmonized with After Hours indigo -> cobalt -> cerulean)
     static let audience = adaptive(light: 0x0066BC, dark: 0x38BDF8)
     static let music = adaptive(light: 0x4622BC, dark: 0x8B75FF)
