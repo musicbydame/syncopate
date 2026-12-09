@@ -71,7 +71,7 @@ private struct MediaBin: View {
                 Button { editor.importFiles() } label: { Image(systemName: "plus").font(.system(size: 13, weight: .medium)) }
                     .buttonStyle(.plain).foregroundStyle(Theme.muted)
                     .keyboardShortcut("i", modifiers: .command)
-                    .help("Import clips onto V1, end to end (⌘I)")
+                    .help("Import clips onto V1, end to end")
             }
             .padding(.horizontal, 16).frame(height: 50)
             Divider().overlay(Theme.line)
@@ -131,7 +131,7 @@ private struct EditorStage: View {
                 Button { editor.toggle() } label: { Image(systemName: editor.isPlaying ? "pause.fill" : "play.fill") }
                     .help("Play / Pause (Space)")
                 Button { editor.splitAtPlayhead() } label: { Image(systemName: "scissors") }
-                    .help("Split at playhead (⌘K)")
+                    .help("Split at playhead")
                 Text(Timecode.smpte(editor.time)).foregroundStyle(Theme.slate)
                 Rectangle().fill(Theme.line2).frame(width: 1, height: 14)
                 Text(Timecode.smpte(editor.project.duration)).foregroundStyle(Theme.muted)
@@ -539,17 +539,17 @@ private struct EditorTimeline: View {
                 .help("Add an overlay video track on top")
             MiniPillButton(title: "Split") { editor.splitAtPlayhead() }
                 .disabled(editor.project.clips.isEmpty)
-                .help("Split at playhead (⌘K)")
+                .help("Split at playhead")
             Rectangle().fill(Theme.line2).frame(width: 1, height: 16)
 
             if !editor.selection.isEmpty {
                 GlassChip("\(editor.selection.count) selected", tone: .violet)
-                MiniPillButton(title: "Copy") { editor.copySelected() }.help("Copy selected clips (⌘C)")
-                MiniPillButton(title: "Duplicate") { editor.duplicateSelected() }.help("Duplicate selected clips (⌘D)")
+                MiniPillButton(title: "Copy") { editor.copySelected() }.help("Copy selected clips")
+                MiniPillButton(title: "Duplicate") { editor.duplicateSelected() }.help("Duplicate selected clips")
                 MiniPillButton(title: "Delete", warning: true) { editor.deleteSelected() }.help("Delete selected clips (⌫)")
             }
             if editor.canPaste {
-                MiniPillButton(title: "Paste") { editor.paste() }.help("Paste at playhead (⌘V)")
+                MiniPillButton(title: "Paste") { editor.paste() }.help("Paste at playhead")
             }
             Spacer()
             Image(systemName: "minus.magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.muted)

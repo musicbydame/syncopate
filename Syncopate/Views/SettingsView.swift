@@ -128,7 +128,11 @@ struct SettingsView: View {
 
     @ViewBuilder private var appearance: some View {
         labeled("Theme") {
-            GlassSegmentBar(options: [("system", "System"), ("dark", "Dark Sunset"), ("light", "Light Sunset")], selection: $colorScheme)
+            GlassSegmentBar(options: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selection: Binding(get: { colorScheme }, set: { new in
+                guard new != colorScheme else { return }
+                ThemeReveal.run() // snapshot old colours before SwiftUI redraws
+                colorScheme = new
+            }))
         }
         labeled("Default safe zones") {
             GlassSegmentBar(options: [("ig", "IG Reels"), ("tiktok", "TikTok"), ("both", "Both"), ("off", "Off")], selection: $safeZones)

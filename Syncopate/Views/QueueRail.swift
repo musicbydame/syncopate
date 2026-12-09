@@ -15,7 +15,7 @@ struct QueueRail: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.muted)
                 .keyboardShortcut("o", modifiers: .command)
-                .help("Add videos (⌘O). Pick the track's audio file too to sync to it.")
+                .help("Add videos. Pick the track's audio file too to sync to it.")
                 Button { queue.revealDropFolder() } label: {
                     Image(systemName: "folder").font(.system(size: 13, weight: .medium))
                 }

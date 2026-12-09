@@ -31,7 +31,7 @@ struct SyncopateApp: App {
         .defaultSize(width: 1440, height: 900)
 
         Window("Phone Check", id: "phone") {
-            PhoneCheckView().environment(playback)
+            PhoneCheckView().environment(playback).preferredColorScheme(preferred)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 390, height: 844)

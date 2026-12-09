@@ -101,6 +101,7 @@ private struct TopBar: View {
     @Environment(ProjectEditor.self) private var editor
     @Binding var mode: RootView.Mode
     @Binding var railOpen: Bool
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         HStack(spacing: 14) {
@@ -122,7 +123,7 @@ private struct TopBar: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(railOpen ? Theme.slate : Theme.muted)
                 .keyboardShortcut("0", modifiers: .command)
-                .help("Toggle Drop Queue (⌘0)")
+                .help("Toggle Drop Queue")
                 HStack(spacing: 6) {
                     Text(queue.folder?.lastPathComponent ?? "Drop Folder")
                         .foregroundStyle(Theme.muted)
@@ -159,9 +160,9 @@ private struct TopBar: View {
                 Spacer()
                 HStack(spacing: 12) {
                     Button { editor.undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                        .disabled(!editor.canUndo).help("Undo (⌘Z)")
+                        .disabled(!editor.canUndo).help("Undo")
                     Button { editor.redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                        .disabled(!editor.canRedo).help("Redo (⇧⌘Z)")
+                        .disabled(!editor.canRedo).help("Redo")
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 14, weight: .medium))
@@ -169,6 +170,20 @@ private struct TopBar: View {
                 ExportButton(progress: editor.exportProgress, disabled: editor.project.clips.isEmpty,
                              duration: editor.project.duration, landscape: editor.project.landscape) { try await editor.export($0) }
             }
+            if mode == .autoEditor { Spacer() }
+            Button {
+                // SwiftUI's Settings scene window; close it if open, else open it.
+                if let w = NSApp.windows.first(where: { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" }), w.isVisible {
+                    w.close()
+                } else {
+                    openSettings()
+                }
+            } label: {
+                Image(systemName: "gearshape").font(.system(size: 14, weight: .medium))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.slate)
+            .help("Settings")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 84)  // clears the hidden title bar's traffic lights

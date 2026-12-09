@@ -12,7 +12,7 @@ enum GlassAccent {
         case .violet: Color(hex: 0x8B75FF, opacity: 0.36)
         case .coral: Color(hex: 0x2247E5, opacity: 0.38)
         case .amber: Color(hex: 0xFFC84D, opacity: 0.34)
-        case .steel: Color.white.opacity(0.18)
+        case .steel: Theme.adaptive(light: 0x2A3854, dark: 0xFFFFFF, lightOpacity: 0.18, darkOpacity: 0.18)
         case .mint: Color(hex: 0x38D9C0, opacity: 0.38)
         }
     }
@@ -95,7 +95,7 @@ enum GlassAccent {
         case .coral: Glass.coral300
         case .amber: Glass.amber300
         case .steel: Glass.silver
-        case .mint: Color(hex: 0x6EE7B7)
+        case .mint: Theme.mint300
         }
     }
 }
@@ -1364,7 +1364,7 @@ struct CachedThumbImage: View {
             if let img {
                 Image(nsImage: img).resizable().scaledToFill()
             } else {
-                Color.white.opacity(0.06)
+                Theme.track.opacity(0.5)
             }
         }
         .frame(width: width, height: height)
