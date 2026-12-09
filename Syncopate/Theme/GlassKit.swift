@@ -536,12 +536,22 @@ extension Glass {
     static let line = Theme.line
     static let line2 = Theme.line2
 
-    /// Full-window sunset wash backdrop (matches `sunset-wash.css`).
+    /// Full-window After Hours aurora: the sky wash plus indigo, cobalt and cerulean light pools
+    /// that the glass panels pick their colour up from.
     struct WindowBackdrop: View {
         var body: some View {
-            Theme.sunset
-                .allowsHitTesting(false)
-                .ignoresSafeArea()
+            ZStack {
+                Theme.sunset
+                pool(Theme.adaptive(light: 0x8C78FF, dark: 0x4622BC, lightOpacity: 0.40, darkOpacity: 0.55), at: UnitPoint(x: 0.08, y: 0.02), radius: 720)
+                pool(Theme.adaptive(light: 0x78AAFF, dark: 0x2247E5, lightOpacity: 0.50, darkOpacity: 0.42), at: UnitPoint(x: 0.95, y: 0.12), radius: 680)
+                pool(Theme.adaptive(light: 0x38BDF8, dark: 0x0066BC, lightOpacity: 0.35, darkOpacity: 0.50), at: UnitPoint(x: 0.58, y: 1.08), radius: 820)
+            }
+            .allowsHitTesting(false)
+            .ignoresSafeArea()
+        }
+
+        private func pool(_ color: Color, at center: UnitPoint, radius: CGFloat) -> some View {
+            RadialGradient(colors: [color, .clear], center: center, startRadius: 0, endRadius: radius)
         }
     }
 }

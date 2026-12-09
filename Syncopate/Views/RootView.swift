@@ -65,8 +65,7 @@ struct RootView: View {
             }
         }
         .padding([.horizontal, .bottom], 8)
-        .background(Theme.obsidian.ignoresSafeArea())
-        .background(Theme.sidebarGlow.ignoresSafeArea())
+        .background(Glass.WindowBackdrop())
         .overlay {
             if dropping {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -231,13 +230,13 @@ private struct Wordmark: View {
     }
 }
 
-/// Floating editor panel: rounded surface with a hairline, matching the mockup panels.
+/// Floating editor panel: a liquid glass card over the window aurora (design/mockups).
 struct EditorPanel: ViewModifier {
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Glass.panelRadius, style: .continuous)
         content
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(shape)
+            .liquidGlass(in: shape)
     }
 }
 
