@@ -1,0 +1,167 @@
+<!doctype html>
+<html class="light"><head><meta charset="utf-8"><title>Syncopate · Auto sync (liquid glass, After Hours light)</title>
+<link rel="stylesheet" href="glass.css">
+<style>
+  .body { position: relative; display: grid; grid-template-columns: 320px 1fr 340px; grid-template-rows: 1fr 200px; gap: 12px; padding: 4px 12px 12px; min-height: 0; }
+  .queue { grid-column: 1; grid-row: 1 / 3; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .drop { border-radius: 16px; padding: 16px; text-align: center; color: var(--muted); font-size: 12px;
+    background: repeating-linear-gradient(-45deg, rgba(34,71,229,.05) 0 8px, transparent 8px 16px);
+    box-shadow: inset 0 0 0 1.5px rgba(34,71,229,.28); }
+  .drop b { display: block; color: var(--ink); font-size: 13px; margin-bottom: 2px; }
+  .q { display: grid; grid-template-columns: 56px 1fr auto; gap: 12px; align-items: center; padding: 8px; border-radius: 14px; }
+  .q .shot { width: 56px; height: 72px; border-radius: 10px; }
+  .q .t { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .q .s { font-size: 12px; color: var(--faint); }
+  .status { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; }
+  .status.ok { color: #0D7A72; background: rgba(13,122,114,.12); }
+  .status.run { color: #fff; background: var(--brand); box-shadow: inset 0 1px 0 rgba(255,255,255,.5); }
+  .status.wait { color: var(--muted); box-shadow: inset 0 0 0 1px var(--line2); }
+  .progress { height: 3px; border-radius: 999px; background: var(--line2); margin-top: 6px; overflow: hidden; }
+  .progress b { display: block; height: 100%; width: 64%; background: var(--brand); }
+
+  .stage { grid-column: 2; grid-row: 1; position: relative; display: grid; place-items: center; min-height: 0; }
+  .frame { position: relative; height: 100%; aspect-ratio: 9/16; border-radius: 20px; overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.8), 0 24px 60px rgba(30,60,140,.30), 0 0 120px rgba(70,34,188,.22); }
+  .frame .shot { position: absolute; inset: 0; border-radius: 0; }
+  .caption { position: absolute; left: 50%; bottom: 24%; transform: translateX(-50%); text-align: center; font-weight: 800; font-size: 26px; line-height: 1.05;
+    text-transform: uppercase; color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,.6); width: 86%; }
+  .caption em { font-style: normal; color: #B8DCFF; }
+  .sync-badge { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-radius: 999px;
+    color: #ECF2FC; background: linear-gradient(180deg, rgba(255,255,255,.22), transparent 60%), rgba(10,14,26,.35);
+    backdrop-filter: blur(20px) saturate(180%); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 4px 14px rgba(0,0,0,.25); font-size: 12px; }
+  .sync-badge i { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: #38D9C0; color: #062A26; font-style: normal; font-weight: 800; font-size: 12px; }
+  .transport { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 6px 10px 6px 6px; }
+  .play { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--brand); box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 4px 14px rgba(34,71,229,.4); }
+  .play svg { width: 16px; height: 16px; fill: #fff; margin-left: 2px; }
+  .tc { font: 600 13px ui-monospace, "SF Mono", monospace; padding: 0 10px; }
+
+  .inspector { grid-column: 3; grid-row: 1 / 3; padding: 16px; display: flex; flex-direction: column; }
+  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); padding: 3px; border-radius: 999px; background: rgba(var(--surface) / .6); box-shadow: inset 0 0 0 1px var(--line); }
+  .tabs span { text-align: center; padding: 6px 0; border-radius: 999px; color: var(--muted); font-weight: 500; font-size: 12px; }
+  .tabs span.on { color: var(--ink); }
+  .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  .preset { border-radius: 12px; padding: 8px; font-size: 12px; font-weight: 500; text-align: center; box-shadow: inset 0 0 0 1px var(--line2); color: var(--silver); }
+  .preset .sw { height: 36px; border-radius: 8px; margin-bottom: 6px; }
+  .preset.on { color: var(--ink); box-shadow: inset 0 0 0 2px #2247E5, 0 6px 18px rgba(34,71,229,.22); background: rgba(255,255,255,.55); }
+  .prop { display: grid; grid-template-columns: 110px 1fr 64px; align-items: center; gap: 12px; margin-top: 12px; }
+  .prop > span:first-child { color: var(--silver); }
+  .stat { flex: 1; padding: 12px; border-radius: 14px; background: rgba(255,255,255,.45); box-shadow: inset 0 0 0 1px var(--line); }
+  .stat b { display: block; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  .stat span { font-size: 11px; color: var(--faint); letter-spacing: .06em; text-transform: uppercase; }
+
+  .sync { grid-column: 2; grid-row: 2; padding: 12px 16px; display: grid; grid-template-rows: 20px 28px 1fr 1fr; row-gap: 4px; overflow: hidden; }
+  .lane2 { position: relative; display: grid; grid-template-columns: 88px 1fr; align-items: center; gap: 12px; font-size: 12px; color: var(--silver); }
+  .lane2 .w { position: relative; height: 40px; border-radius: 10px; overflow: hidden; }
+  .lane2 svg { width: 100%; height: 100%; display: block; }
+  .offset { position: absolute; top: 50%; transform: translateY(-50%); padding: 2px 8px; border-radius: 999px; font: 700 11px ui-monospace, monospace; color: #fff; background: var(--brand); white-space: nowrap; z-index: 3; }
+  .field { gap: 4px; }
+  .transport { --glass-tint: rgba(10,14,26,.42); --glass-hi: rgba(255,255,255,.18); --glass-rim: rgba(255,255,255,.4); color: #ECF2FC; }
+  .transport .faint { color: #C8D5EC; } .transport .icon-btn { color: #C8D5EC; }
+</style></head>
+<body>
+<div class="wall"></div>
+
+<div class="window">
+  <div class="glass glass-bg"></div>
+
+  <header class="titlebar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="wordmark">
+      <svg viewBox="0 0 26 18"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4622BC"/><stop offset=".55" stop-color="#2247E5"/><stop offset="1" stop-color="#0066BC"/></linearGradient></defs>
+        <path fill="url(#lg)" d="M3 0h8l-3 8H0zM14 0h9l-3 8h-9zM3 10h12l-3 8H0zM18 10h4l-3 8h-4z"/></svg>
+      SYNCOPATE
+    </div>
+    <div class="crumb">Reels <span>/</span> <b>Sound Bar · Dec 6</b>
+      <svg class="ico" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
+    <div class="spacer"></div>
+    <div class="seg glass thin pill"><span class="on lens">Auto sync</span><span>Free edit</span><span>Auto Editor</span></div>
+    <div class="spacer"></div>
+    <div class="icon-btn"><svg viewBox="0 0 16 16"><path d="M6 4L2 8l4 4M2 8h8a4 4 0 010 8"/></svg></div>
+    <div class="icon-btn"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.5 1.5M11.5 11.5L13 13M3 13l1.5-1.5M11.5 4.5L13 3"/></svg></div>
+    <span class="cta"><svg class="ico" viewBox="0 0 16 16" style="stroke:#fff"><path d="M8 11V2M4 6l4-4 4 4M2 11v3h12v-3"/></svg>Export 3 reels</span>
+  </header>
+
+  <div class="body">
+    <!-- Drop Queue -->
+    <section class="queue glass">
+      <div class="row"><span class="h">Drop Queue</span><span class="faint num" style="margin-left:auto">5 items</span></div>
+      <div class="drop"><b>Drop videos or an audio file</b>Clips sync to the master track as they land</div>
+      <div class="q lens"><div class="shot e"><div class="crowd"></div></div><div><div class="t">IMG_4471.mov</div><div class="s num">0:14 · offset +1.82 s</div><div class="progress"><b></b></div></div><span class="status run">Syncing</span></div>
+      <div class="q"><div class="shot a"><div class="crowd"></div></div><div><div class="t">IMG_4468.mov</div><div class="s num">0:21 · offset −0.37 s</div></div><span class="status ok">Synced</span></div>
+      <div class="q"><div class="shot c"><div class="crowd"></div></div><div><div class="t">IMG_4462.mov</div><div class="s num">0:09 · offset +4.10 s</div></div><span class="status ok">Synced</span></div>
+      <div class="q"><div class="shot b"><div class="crowd"></div></div><div><div class="t">IMG_4459.mov</div><div class="s num">0:17 · offset +0.05 s</div></div><span class="status ok">Synced</span></div>
+      <div class="q"><div class="shot d"></div><div><div class="t">IMG_4455.mov</div><div class="s num">0:12</div></div><span class="status wait">Queued</span></div>
+    </section>
+
+    <!-- Stage -->
+    <section class="stage">
+      <div class="frame">
+        <div class="shot e"><div class="crowd"></div></div>
+        <div class="sync-badge"><i>✓</i><span>Locked to <b>Dame – Afterglow (Club Mix)</b></span></div>
+        <div class="caption">Hands up <em>for the drop</em></div>
+      </div>
+      <div class="transport glass pill">
+        <div class="play"><svg viewBox="0 0 16 16"><path d="M4 2l10 6-10 6z"/></svg></div>
+        <span class="tc num">0:06.40 <span class="faint">/ 0:14.00</span></span>
+        <div class="icon-btn"><svg viewBox="0 0 16 16"><path d="M2 6v4h3l4 3V3L5 6zM12 5a4 4 0 010 6"/></svg></div>
+      </div>
+    </section>
+
+    <!-- Inspector -->
+    <aside class="inspector glass">
+      <div class="tabs"><span>Clip</span><span class="on lens">Audio</span><span>Captions</span><span>FX</span></div>
+      <div class="row" style="margin-top:16px;gap:8px">
+        <div class="stat"><span>Tempo</span><b>124</b></div>
+        <div class="stat"><span>Offset</span><b>+1.82<small style="font-size:13px;color:var(--faint)"> s</small></b></div>
+        <div class="stat"><span>Match</span><b style="color:#0D7A72">97%</b></div>
+      </div>
+      <div class="divider"></div>
+      <span class="label">Presets</span>
+      <div class="presets">
+        <div class="preset on"><div class="sw" style="background:linear-gradient(135deg,#4622BC,#2247E5)"></div>Club</div>
+        <div class="preset"><div class="sw" style="background:linear-gradient(135deg,#2247E5,#38BDF8)"></div>Lights</div>
+        <div class="preset"><div class="sw" style="background:linear-gradient(135deg,#B8DCFF,#9EC4F2)"></div>Studio</div>
+        <div class="preset"><div class="sw" style="background:linear-gradient(135deg,#C6D9EE,#E2EDF9)"></div>Raw</div>
+      </div>
+      <div class="divider"></div>
+      <span class="label">Mix</span>
+      <div class="prop"><span>Camera mic blend</span><div class="slider"><b style="width:22%"></b><i style="left:22%"></i></div><div class="field">22<span class="faint">%</span></div></div>
+      <div class="prop"><span>Loudness</span><div class="slider"><b style="width:70%"></b><i style="left:70%"></i></div><div class="field">−14<span class="faint">LUFS</span></div></div>
+      <div class="prop"><span>Ceiling</span><div class="slider"><b style="width:88%"></b><i style="left:88%"></i></div><div class="field">−1.0<span class="faint">dB</span></div></div>
+      <div class="divider"></div>
+      <div class="row"><span style="color:var(--silver)">Use stem (no crowd noise)</span><span class="spacer"></span><span class="toggle"></span></div>
+      <div class="row" style="margin-top:12px"><span style="color:var(--silver)">Captions from lyrics</span><span class="spacer"></span><span class="toggle"></span></div>
+    </aside>
+
+    <!-- Sync strip: master vs clip, aligned on the beat grid -->
+    <section class="sync glass">
+      <div class="row"><span class="label">Alignment</span><span class="spacer"></span><span class="faint num" style="font-size:12px">Beat grid · 124 BPM</span></div>
+      <div style="display:grid;grid-template-columns:88px 1fr;gap:12px"><span></span><div class="ruler" id="ruler"></div></div>
+      <div class="lane2"><span>Master</span><div class="w" style="background:rgba(70,34,188,.08);box-shadow:inset 0 0 0 1px rgba(70,34,188,.2)"><svg id="w1" preserveAspectRatio="none"></svg></div></div>
+      <div class="lane2"><span>IMG_4471</span><div class="w" style="margin-left:12%;background:rgba(0,102,188,.08);box-shadow:inset 0 0 0 1px rgba(0,102,188,.25)"><svg id="w2" preserveAspectRatio="none"></svg><span class="offset" style="left:8px">+1.82 s</span></div></div>
+      <div class="playhead" style="left:calc(100px + 46%);top:36px;bottom:10px"><span class="flag">0:06.40</span></div>
+    </section>
+  </div>
+</div>
+
+<script>
+  const ruler = document.getElementById('ruler');
+  for (let i = 0; i <= 48; i++) {
+    const x = i / 48 * 100;
+    ruler.insertAdjacentHTML('beforeend', `<span class="tick ${i % 4 ? '' : 'big'}" style="left:${x}%"></span><span class="beat ${i % 4 ? '' : 'down'}" style="left:${x}%"></span>`);
+    if (i % 8 === 0 && i < 48) ruler.insertAdjacentHTML('beforeend', `<span class="t" style="left:${x}%">0:${String(i / 8 * 2 | 0).padStart(2, '0')}</span>`);
+  }
+  function wave(id, seed, c1, c2) {
+    const el = document.getElementById(id), N = 220; let d = '';
+    for (let i = 0; i < N; i++) {
+      const beat = Math.pow(Math.abs(Math.cos((i + seed) / N * Math.PI * 24)), 6);
+      const a = (0.25 + 0.75 * beat) * (0.6 + 0.4 * Math.abs(Math.sin(i * 2.3 + seed))) * 44;
+      d += `<rect x="${i * 4}" y="${50 - a}" width="2.2" height="${a * 2}" rx="1"/>`;
+    }
+    el.setAttribute('viewBox', `0 0 ${N * 4} 100`);
+    el.innerHTML = `<defs><linearGradient id="g${id}" x1="0" x2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs><g fill="url(#g${id})">${d}</g>`;
+  }
+  wave('w1', 0, '#4622BC', '#2247E5');
+  wave('w2', 0, '#2247E5', '#0066BC');
+</script>
+</body></html>

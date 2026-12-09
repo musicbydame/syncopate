@@ -1,0 +1,222 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Syncopate · Editor (liquid glass, After Hours dark)</title>
+<link rel="stylesheet" href="glass.css">
+<style>
+  .body { position: relative; display: grid; grid-template-columns: 56px 300px 1fr 320px; grid-template-rows: 1fr 318px; gap: 12px; padding: 4px 12px 12px; min-height: 0; }
+  .rail { grid-row: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; border-radius: 999px; align-self: start; }
+  .rail .icon-btn { width: 38px; height: 38px; border-radius: 50%; }
+  .rail .icon-btn.on { color: #fff; }
+  .media { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .grid .shot { aspect-ratio: 16/10; }
+  .grid figcaption { font-size: 12px; color: var(--silver); margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .search { height: 32px; border-radius: 999px; display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--faint); background: rgba(var(--surface) / .5); box-shadow: inset 0 0 0 1px var(--line2); }
+
+  .stage { position: relative; display: grid; place-items: center; min-height: 0; }
+  .frame { position: relative; height: 100%; aspect-ratio: 9/16; border-radius: 18px; overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 24px 60px rgba(0,0,0,.55), 0 0 120px rgba(45,88,240,.25); }
+  .frame .shot { position: absolute; inset: 0; border-radius: 0; }
+  .facecam { position: absolute; right: 12px; top: 12px; width: 30%; aspect-ratio: 3/4; border-radius: 14px; overflow: hidden;
+    box-shadow: 0 0 0 1.5px rgba(255,255,255,.7), 0 8px 24px rgba(0,0,0,.5); }
+  .caption { position: absolute; left: 50%; bottom: 26%; transform: translateX(-50%); text-align: center; font-weight: 800; font-size: 26px; line-height: 1.05;
+    letter-spacing: .01em; text-transform: uppercase; color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,.6); width: 86%; }
+  .caption em { font-style: normal; background: linear-gradient(90deg, #B8A6FF, #B8DCFF 55%, #38BDF8); -webkit-background-clip: text; color: transparent; filter: drop-shadow(0 2px 10px rgba(45,88,240,.8)); }
+  .aspect-tag { position: absolute; left: 12px; top: 12px; padding: 4px 10px; font-size: 11px; font-weight: 700; border-radius: 999px; }
+  .transport { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 6px 10px 6px 6px; }
+  .play { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; }
+  .play svg { width: 16px; height: 16px; fill: #fff; stroke: none; margin-left: 2px; }
+  .tc { font: 600 13px ui-monospace, "SF Mono", monospace; padding: 0 10px; color: var(--ink); }
+
+  .inspector { padding: 16px; display: flex; flex-direction: column; min-height: 0; }
+  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); padding: 3px; border-radius: 999px; background: rgba(var(--surface) / .5); box-shadow: inset 0 0 0 1px var(--line); }
+  .tabs span { text-align: center; padding: 6px 0; border-radius: 999px; color: var(--muted); font-weight: 500; font-size: 12px; }
+  .tabs span.on { color: var(--ink); }
+  .prop { display: grid; grid-template-columns: 70px 1fr 64px; align-items: center; gap: 12px; margin-top: 12px; }
+  .prop > span:first-child { color: var(--silver); }
+  .aspects { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  .aspect { height: 64px; border-radius: 12px; display: grid; place-items: center; gap: 4px; align-content: center; font-size: 11px; color: var(--muted);
+    box-shadow: inset 0 0 0 1px var(--line2); }
+  .aspect i { display: block; border-radius: 3px; border: 1.5px solid currentColor; }
+  .aspect.on { color: #fff; background: linear-gradient(160deg, rgba(88,54,220,.55), rgba(10,118,206,.45)); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), inset 0 0 0 1px rgba(184,220,255,.5), 0 6px 18px rgba(45,88,240,.35); }
+
+  .timeline { grid-column: 1 / -1; display: grid; grid-template-rows: 44px 28px 1fr; overflow: hidden; }
+  .tl-bar { display: flex; align-items: center; gap: 4px; padding: 0 12px; }
+  .tl-bar .tool { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 10px; color: var(--silver); }
+  .tl-bar .tool.on { color: #fff; }
+  .tracks { display: grid; grid-template-columns: 148px 1fr; }
+  .heads > div { height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-top: 1px solid var(--line); color: var(--silver); font-size: 12px; }
+  .heads b { font-weight: 700; color: var(--ink); width: 22px; }
+  .lanes { position: relative; }
+  .strip { position: absolute; inset: 0; display: flex; }
+  .strip .shot { flex: 1; border-radius: 0; border-right: 1px solid rgba(0,0,0,.35); }
+  .scrub { position: absolute; left: 148px; right: 0; top: 44px; bottom: 0; pointer-events: none; }
+  .lanes .lane { height: 46px; }
+  .lanes .clip { top: 4px; bottom: 4px; } .lanes .region { top: 7px; bottom: 7px; } .lanes .wave { inset: 5px 0; }
+</style></head>
+<body>
+<div class="wall"></div>
+
+<div class="window">
+  <div class="glass glass-bg"></div>
+
+  <!-- Title bar -->
+  <header class="titlebar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="wordmark">
+      <svg viewBox="0 0 26 18"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5836DC"/><stop offset=".55" stop-color="#2D58F0"/><stop offset="1" stop-color="#0A76CE"/></linearGradient></defs>
+        <path fill="url(#lg)" d="M3 0h8l-3 8H0zM14 0h9l-3 8h-9zM3 10h12l-3 8H0zM18 10h4l-3 8h-4z"/></svg>
+      SYNCOPATE
+    </div>
+    <div class="crumb">Breakdowns <span>/</span> <b>Warehouse Set · ID</b>
+      <svg class="ico" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
+    <div class="spacer"></div>
+    <div class="seg glass thin pill">
+      <span>Auto sync</span><span class="on lens">Free edit</span><span>Auto Editor</span>
+    </div>
+    <div class="spacer"></div>
+    <div class="icon-btn"><svg viewBox="0 0 16 16"><path d="M6 4L2 8l4 4M2 8h8a4 4 0 010 8"/></svg></div>
+    <div class="icon-btn" style="opacity:.45"><svg viewBox="0 0 16 16"><path d="M10 4l4 4-4 4M14 8H6a4 4 0 000 8"/></svg></div>
+    <div class="icon-btn"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.5 1.5M11.5 11.5L13 13M3 13l1.5-1.5M11.5 4.5L13 3"/></svg></div>
+    <span class="cta"><svg class="ico" viewBox="0 0 16 16" style="stroke:#fff"><path d="M8 11V2M4 6l4-4 4 4M2 11v3h12v-3"/></svg>Export</span>
+  </header>
+
+  <div class="body">
+    <!-- Tool rail (floating capsule, pin 1) -->
+    <nav class="rail glass thin">
+      <div class="icon-btn on lens"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M5 3v10M11 3v10"/></svg></div>
+      <div class="icon-btn"><svg viewBox="0 0 16 16"><path d="M2 8h1M4 5v6M6 3v10M8 6v4M10 4v8M12 6v4M14 8h0"/></svg></div>
+      <div class="icon-btn"><svg viewBox="0 0 16 16"><path d="M3 3h10M8 3v10"/></svg></div>
+      <div class="icon-btn"><svg viewBox="0 0 16 16"><circle cx="6" cy="6" r="3.5"/><circle cx="10" cy="6" r="3.5"/><circle cx="8" cy="10" r="3.5"/></svg></div>
+      <div class="icon-btn"><svg viewBox="0 0 16 16"><path d="M3 2v12M8 2v12M13 2v12"/><circle cx="3" cy="10" r="1.6"/><circle cx="8" cy="5" r="1.6"/><circle cx="13" cy="9" r="1.6"/></svg></div>
+    </nav>
+
+    <!-- Media -->
+    <section class="media glass">
+      <div class="row"><span class="h">Media</span><span class="faint num" style="margin-left:auto">14 items</span></div>
+      <div class="search"><svg class="ico" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>Search clips</div>
+      <div class="row" style="gap:6px"><span class="chip on lens">All</span><span class="chip">Video</span><span class="chip">Face cam</span><span class="chip">Audio</span></div>
+      <div class="grid">
+        <figure><div class="shot a"><div class="crowd"></div><span class="dur">0:08</span></div><figcaption>C001_Crowd.mov</figcaption></figure>
+        <figure><div class="shot d"><span class="dur">0:06</span></div><figcaption>C002_Decks.mov</figcaption></figure>
+        <figure><div class="shot e"><div class="crowd"></div><span class="dur">0:10</span></div><figcaption>C003_Lasers.mov</figcaption></figure>
+        <figure><div class="shot f"><span class="dur">2:41</span></div><figcaption>FaceCam_take2.mov</figcaption></figure>
+        <figure><div class="shot b"><div class="crowd"></div><span class="dur">0:09</span></div><figcaption>C005_Haze.mov</figcaption></figure>
+        <figure><div class="shot c"><div class="crowd"></div><span class="dur">0:07</span></div><figcaption>C006_Amber.mov</figcaption></figure>
+      </div>
+    </section>
+
+    <!-- Preview: glass transport floats over footage (the one place glass sits over busy pixels) -->
+    <section class="stage">
+      <div class="frame">
+        <div class="shot e"><div class="crowd"></div></div>
+        <div class="facecam"><div class="shot f" style="position:absolute;inset:0;border-radius:0"></div></div>
+        <span class="aspect-tag glass thin pill">9:16</span>
+        <div class="caption">The drop hits <em>on the one</em></div>
+      </div>
+      <div class="transport glass pill">
+        <div class="icon-btn"><svg viewBox="0 0 16 16"><path d="M3 3v10M13 3L6 8l7 5z"/></svg></div>
+        <div class="play" style="background:var(--brand);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 4px 14px rgba(45,88,240,.5)"><svg viewBox="0 0 16 16"><path d="M4 2l10 6-10 6z"/></svg></div>
+        <div class="icon-btn"><svg viewBox="0 0 16 16"><path d="M13 3v10M3 3l7 5-7 5z"/></svg></div>
+        <span class="tc num">00:00:24:12 <span class="faint">/ 01:30:00</span></span>
+        <div class="icon-btn"><svg viewBox="0 0 16 16"><path d="M2 6v4h3l4 3V3L5 6zM12 5a4 4 0 010 6"/></svg></div>
+      </div>
+    </section>
+
+    <!-- Inspector -->
+    <aside class="inspector glass">
+      <div class="tabs"><span class="on lens">Clip</span><span>Audio</span><span>Captions</span><span>FX</span></div>
+      <div class="row" style="margin-top:16px;gap:12px">
+        <div class="shot e" style="width:64px;height:40px;border-radius:8px"></div>
+        <div><div style="font-weight:700">C003_Lasers.mov</div><div class="faint num" style="font-size:12px">0:10 · 4K · 24 fps</div></div>
+      </div>
+      <div class="divider"></div>
+      <span class="label">Transform</span>
+      <div class="prop"><span>Scale</span><div class="slider"><b style="width:52%"></b><i style="left:52%"></i></div><div class="field">112<span class="faint">%</span></div></div>
+      <div class="prop"><span>Rotation</span><div class="slider"><b style="width:50%"></b><i style="left:50%"></i></div><div class="field">0.0<span class="faint">°</span></div></div>
+      <div class="prop"><span>Opacity</span><div class="slider"><b style="width:100%"></b><i style="left:96%"></i></div><div class="field">100<span class="faint">%</span></div></div>
+      <div class="divider"></div>
+      <span class="label">Canvas aspect</span>
+      <div class="aspects">
+        <div class="aspect on"><i style="width:12px;height:20px"></i>9:16</div>
+        <div class="aspect"><i style="width:16px;height:20px"></i>4:5</div>
+        <div class="aspect"><i style="width:18px;height:18px"></i>1:1</div>
+        <div class="aspect"><i style="width:24px;height:14px"></i>16:9</div>
+        <div class="aspect"><i style="width:26px;height:11px"></i>21:9</div>
+        <div class="aspect"><i style="width:18px;height:24px"></i>3:4</div>
+      </div>
+      <div class="divider"></div>
+      <div class="row"><span style="color:var(--silver)">Snap cuts to beat</span><span class="spacer"></span><span class="toggle"></span></div>
+    </aside>
+
+    <!-- Timeline -->
+    <section class="timeline glass">
+      <div class="tl-bar">
+        <div class="tool on lens"><svg class="ico" viewBox="0 0 16 16"><path d="M3 2l10 6-4 1-2 4z"/></svg></div>
+        <div class="tool"><svg class="ico" viewBox="0 0 16 16"><circle cx="4" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><path d="M5.5 10.5L12 2M10.5 10.5L4 2"/></svg></div>
+        <div class="tool"><svg class="ico" viewBox="0 0 16 16"><path d="M2 8h1M4 5v6M6 3v10M8 6v4M10 4v8M12 6v4"/></svg></div>
+        <div class="tool"><svg class="ico" viewBox="0 0 16 16"><path d="M4 2v5a4 4 0 008 0V2M4 2h2M10 2h2"/></svg></div>
+        <span style="margin-left:12px" class="chip lens on num">128 BPM · 4/4</span>
+        <span class="spacer"></span>
+        <svg class="ico faint" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4"/></svg>
+        <div class="slider" style="flex:0 0 140px;margin:0 10px"><b style="width:40%"></b><i style="left:40%"></i></div>
+        <svg class="ico faint" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4M7 5v4"/></svg>
+      </div>
+      <div class="tracks" style="grid-row: 2 / 4">
+        <div class="heads">
+          <div style="height:28px;border:0"></div>
+          <div><b>Z</b>Zooms</div>
+          <div><b>V2</b>Face cam</div>
+          <div><b>V1</b>Video</div>
+          <div><b>T1</b>Captions</div>
+          <div><b>A1</b>Music</div>
+        </div>
+        <div class="lanes" id="lanes">
+          <div class="ruler" id="ruler"></div>
+          <div class="lane">
+            <div class="region" style="left:9%;width:11%"><svg class="ico" viewBox="0 0 16 16" style="stroke:#fff"><path d="M3 13L13 3M7 3h6v6"/></svg>Punch 1.4×</div>
+            <div class="region" style="left:31%;width:9%"><svg class="ico" viewBox="0 0 16 16" style="stroke:#fff"><path d="M3 13L13 3M7 3h6v6"/></svg>Pan 2×</div>
+            <div class="region" style="left:62%;width:14%"><svg class="ico" viewBox="0 0 16 16" style="stroke:#fff"><path d="M3 13L13 3M7 3h6v6"/></svg>Drop zoom</div>
+          </div>
+          <div class="lane">
+            <div class="clip" style="left:0;width:58%"><span class="name">FaceCam_take2.mov</span><div class="strip"><div class="shot f"></div><div class="shot f"></div><div class="shot f"></div><div class="shot f"></div><div class="shot f"></div><div class="shot f"></div></div></div>
+          </div>
+          <div class="lane">
+            <div class="clip" style="left:0;width:18.5%"><span class="name">C001_Crowd</span><div class="strip"><div class="shot a"></div><div class="shot a"></div></div></div>
+            <div class="clip" style="left:18.8%;width:12.2%"><span class="name">C002_Decks</span><div class="strip"><div class="shot d"></div><div class="shot d"></div></div></div>
+            <div class="clip sel" style="left:31.3%;width:24.6%"><span class="grip" style="left:4px"></span><span class="grip" style="right:4px"></span><span class="name">C003_Lasers</span><div class="strip"><div class="shot e"></div><div class="shot e"></div><div class="shot e"></div></div></div>
+            <div class="clip" style="left:56.2%;width:18.5%"><span class="name">C005_Haze</span><div class="strip"><div class="shot b"></div><div class="shot b"></div></div></div>
+            <div class="clip" style="left:75%;width:25%"><span class="name">C006_Amber</span><div class="strip"><div class="shot c"></div><div class="shot c"></div><div class="shot c"></div></div></div>
+          </div>
+          <div class="lane">
+            <div class="region cap" style="left:2%;width:14%">Who's ready</div>
+            <div class="region cap" style="left:18%;width:12%">for this one</div>
+            <div class="region cap" style="left:33%;width:18%">The drop hits on the one</div>
+            <div class="region cap" style="left:57%;width:15%">Lights down</div>
+          </div>
+          <div class="lane"><div class="wave"><svg id="wave" preserveAspectRatio="none"></svg></div></div>
+          <div class="playhead" style="left:40.5%"><span class="flag">0:24.12</span></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+  // Ruler, beat grid and waveform are generated so the mockup stays readable.
+  const ruler = document.getElementById('ruler');
+  for (let i = 0; i <= 64; i++) {
+    const x = i / 64 * 100;
+    ruler.insertAdjacentHTML('beforeend', `<span class="tick ${i % 8 ? '' : 'big'}" style="left:${x}%"></span>`);
+    if (i % 8 === 0 && i < 64) ruler.insertAdjacentHTML('beforeend', `<span class="t" style="left:${x}%">0:${String(i / 8 * 7.5 | 0).padStart(2, '0')}</span>`);
+    ruler.insertAdjacentHTML('beforeend', `<span class="beat ${i % 4 ? '' : 'down'}" style="left:${x}%"></span>`);
+  }
+  const w = document.getElementById('wave'), N = 260; let d = '';
+  for (let i = 0; i < N; i++) {
+    const env = 0.35 + 0.65 * Math.abs(Math.sin(i / N * Math.PI * 3.2)) * (i / N > .6 ? 1 : .7);
+    const a = env * (0.45 + 0.55 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * .37))) * 46;
+    d += `<rect x="${i * 4}" y="${50 - a}" width="2.2" height="${a * 2}" rx="1"/>`;
+  }
+  w.setAttribute('viewBox', `0 0 ${N * 4} 100`);
+  w.innerHTML = `<defs><linearGradient id="wg" x1="0" x2="1"><stop offset="0" stop-color="#8B75FF"/><stop offset=".55" stop-color="#4D7BFF"/><stop offset="1" stop-color="#38BDF8"/></linearGradient></defs><g fill="url(#wg)">${d}</g>`;
+</script>
+</body></html>
