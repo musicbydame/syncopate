@@ -63,6 +63,12 @@ struct TrackClip: Codable, Identifiable, Hashable, Sendable {
         fadeIn = v(.fadeIn, 0.0); fadeOut = v(.fadeOut, 0.0); labelColor = v(.labelColor, nil)
     }
 
+    static func roughCutShot(path: String, duration: Double) -> TrackClip {
+        let length = min(3, duration)
+        return TrackClip(path: path, track: 0, start: 0, sourceIn: (duration - length) / 2,
+                         length: length, sourceDuration: duration)
+    }
+
     var end: Double { start + length }
     /// Source media span consumed by this clip on the timeline.
     var sourceSpan: Double { freeze ? min(0.04, max(0.01, sourceDuration - sourceIn)) : length * max(0.1, speed) }

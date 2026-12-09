@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct SyncopateApp: App {
+    @State private var agentSession = AgentSession()
     @State private var queue = DropQueue()
     @State private var playback = Playback()
     @State private var editor = ProjectEditor()
@@ -21,6 +22,7 @@ struct SyncopateApp: App {
                 .environment(queue)
                 .environment(playback)
                 .environment(editor)
+                .environment(agentSession)
                 .preferredColorScheme(preferred)
                 .frame(minWidth: 1200, minHeight: 780)
                 .onAppear { ScrollActivity.install() }
@@ -37,6 +39,7 @@ struct SyncopateApp: App {
 
         Settings {
             SettingsView()
+                .environment(agentSession)
                 .preferredColorScheme(preferred)
         }
     }

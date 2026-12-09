@@ -4,13 +4,15 @@ import SwiftUI
 /// Main window: unified top bar with Sync | Editor mode toggle, then either the auto-sync reel workspace
 /// or the multi-track free-edit workspace inside the same window.
 struct RootView: View {
-    enum Mode: String { case sync, editor }
+    enum Mode: String { case sync, editor, autoEditor }
 
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
     @Environment(ProjectEditor.self) private var editor
     @AppStorage(Prefs.watchFolder) private var watchFolder = Prefs.defaultWatchFolder
     @State private var mode: Mode = .sync
+    @AppStorage(Prefs.cineWorkspace) private var workspace = ""
+    @AppStorage(Prefs.agentCLI) private var agentCLI = false
     @State private var railOpen = true
     @State private var dropping = false
 
@@ -30,6 +32,21 @@ struct RootView: View {
                 }
                 TimelineView(clip: queue.selected, openInEditor: openInEditor)
                     .frame(height: 260)
+            } else if mode == .autoEditor {
+                VStack(spacing: 16) {
+                    Text("Auto Editor").font(.title)
+                    Text(workspace.isEmpty ? "Choose a Cine3 workspace in Settings → Auto Editor." : workspace)
+                        .textSelection(.enabled)
+                    Text("Append up to three seconds from the middle of each video in raws/, in filename order.")
+                    Button("Build Rough Cut") { buildCut() }
+                        .disabled(workspace.isEmpty || editor.buildingCut)
+                    AgentCLIControls().fixedSize(horizontal: false, vertical: true)
+                    SettingsLink { Text("Settings…") }
+                    if editor.buildingCut { ProgressView() }
+                    if let message = editor.cutStatus { Text(message) }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .editorPanel()
             } else {
                 EditorWindowView()
             }
@@ -48,15 +65,28 @@ struct RootView: View {
         }
         // Inner drop targets (tracks, master, stem) win over this one.
         .dropDestination(for: URL.self) { urls, _ in
+            guard mode != .autoEditor else { return false }
             if mode == .editor { editor.add(urls) } else { queue.add(urls) }
             return true
         } isTargeted: { t in withAnimation(Theme.Motion.micro) { dropping = t } }
+        .onOpenURL { url in
+            guard agentCLI, url.absoluteString == "syncopate://auto-editor/rough-cut" else { return }
+            mode = .autoEditor
+            buildCut()
+        }
         .task { queue.watch(watchFolder) }
         .onChange(of: watchFolder) { _, path in queue.watch(path) }
         .onChange(of: queue.selected, initial: true) { _, clip in Task { await playback.update(clip) } }
         .onChange(of: mode) { _, m in
-            if m == .editor { playback.player.pause() } else { editor.player.pause() }
+            if m != .sync { playback.player.pause() }
+            if m != .editor { editor.player.pause() }
         }
+    }
+
+    private func buildCut() {
+        guard !workspace.isEmpty else { return }
+        let root = URL(fileURLWithPath: workspace, isDirectory: true)
+        Task { await editor.buildRoughCut(in: root) }
     }
 
     private func openInEditor(_ clip: Clip) {
@@ -76,8 +106,8 @@ private struct TopBar: View {
         HStack(spacing: 14) {
             Wordmark()
             Rectangle().fill(Theme.line2).frame(width: 1, height: 24)
-            GlassSegmentBar(options: [(RootView.Mode.sync, "Sync"), (RootView.Mode.editor, "Editor")], selection: $mode)
-                .help("Switch between Auto-Sync Reels and Multi-Track Editor (⇧⌘E)")
+            GlassSegmentBar(options: [(RootView.Mode.sync, "Sync"), (RootView.Mode.editor, "Editor"), (.autoEditor, "Auto Editor")], selection: $mode)
+                .help("Choose a workspace")
             Button("") { withAnimation(Theme.Motion.short) { mode = mode == .sync ? .editor : .sync } }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .opacity(0).frame(width: 0, height: 0).allowsHitTesting(false)
@@ -121,7 +151,7 @@ private struct TopBar: View {
                     queue.setStatus(id, .exported)
                     return url
                 }
-            } else {
+            } else if mode == .editor {
                 Rectangle().fill(Theme.line2).frame(width: 1, height: 20)
                 GlassSegmentBar(options: [(false, "9:16"), (true, "16:9")], selection: Binding(
                     get: { editor.project.landscape }, set: { editor.setLandscape($0) }))
@@ -140,6 +170,7 @@ private struct TopBar: View {
                              duration: editor.project.duration, landscape: editor.project.landscape) { try await editor.export($0) }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 84)  // clears the hidden title bar's traffic lights
         .padding(.trailing, 8)
         .frame(height: 52)

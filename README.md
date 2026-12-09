@@ -30,6 +30,16 @@ It does that one job and skips the general-editor features, so there's no tool p
 
 Syncopate is being built in five phases. **Phases 1–4 (shell, audio sync, export and captions) are done.** Each screenshot here is the real app running against real clips.
 
+### Auto Editor
+
+Choose a Cine3 workspace under **Settings → Auto Editor**, then select **Auto Editor → Build Rough Cut**. Syncopate appends centered excerpts from MOV, MP4 and M4V files directly in `raws/` to the Editor timeline as a single undoable edit. Each excerpt lasts up to three seconds. Review and export the result in **Editor**.
+
+Enable **Allow agent CLI connection** in the same settings tab to let agents request that action with `open -b com.musicbydame.syncopate syncopate://auto-editor/rough-cut`. The command dispatches a request to the registered macOS app. The Auto Editor page shows the result. Auto Editor and its settings automatically detect installed agent CLIs. Enter instructions and send them directly from the app. Each request runs in the selected workspace and displays its response inline. Claude profiles are detected in sibling `.claude-*` or `.claude_*` configuration folders and in `~/.claude/profiles/`. Use **Add Claude profile** for a nonstandard location. **Add CLI** supports other executables that accept a prompt argument. Turning off the connection stops the active agent process and disables incoming requests. While enabled, other apps can also request cuts for the selected workspace.
+
+### Bring Cine3 renders into Syncopate
+
+In **Settings → Folders & Ingest → Cine3 renders → Connect Workspace**, choose your initialized [Cine3 workspace](https://github.com/usehoplite/cine3). Its `output/` directory becomes the Watched Drop Folder. Existing and new MOV, MP4 and M4V files directly in that folder appear in the Drop Queue. To switch back, choose your previous Watched Drop Folder in the same settings tab.
+
 ### Drop Queue that watches a folder
 
 <img src="docs/screenshots/editor-light.png" alt="Syncopate editor in light mode">

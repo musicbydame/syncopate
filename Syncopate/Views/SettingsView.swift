@@ -4,7 +4,7 @@ import SwiftUI
 /// ⌘, — tabs, all persisted to UserDefaults via `@AppStorage`.
 struct SettingsView: View {
     enum Tab: String, CaseIterable {
-        case folders = "Folders & Ingest", audio = "Audio & Sync", captions = "Captions", hooks = "Hooks & AI", appearance = "Appearance"
+        case folders = "Folders & Ingest", autoEditor = "Auto Editor", audio = "Audio & Sync", captions = "Captions", hooks = "Hooks & AI", appearance = "Appearance"
     }
 
     @State private var tab: Tab = .folders
@@ -15,6 +15,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.autoProcess) private var autoProcess = true
     @AppStorage(Prefs.proxyCache) private var proxyCache = Prefs.defaultProxyCache
     @AppStorage(Prefs.startFresh) private var startFresh = true
+    @AppStorage(Prefs.cineWorkspace) private var workspace = ""
     // Audio & Sync
     @AppStorage(Prefs.syncConfidence) private var syncConfidence = Prefs.defaultSyncConfidence
     @AppStorage(Prefs.studioBlend) private var studioBlend = 0.0
@@ -40,6 +41,13 @@ struct SettingsView: View {
             EditorialTabBar(options: Tab.allCases.filter { $0 != .hooks }.map { ($0, $0.rawValue) }, selection: $tab)
             VStack(alignment: .leading, spacing: 16) {
                 switch tab {
+                case .autoEditor:
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            folderRow("Cine3 workspace", $workspace)
+                            AgentCLIControls()
+                        }
+                    }
                 case .folders: folders
                 case .audio: audio
                 case .captions: captions
@@ -61,6 +69,23 @@ struct SettingsView: View {
 
     @ViewBuilder private var folders: some View {
         folderRow("Watched Drop Folder", $watchFolder)
+        labeled("Cine3 renders") {
+            MiniPillButton(title: "Connect Workspace…") {
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = true
+                panel.canChooseFiles = false
+                panel.message = "Choose a Cine3 workspace to use its output folder as your Watched Drop Folder."
+                guard panel.runModal() == .OK, let root = panel.url else { return }
+                let output = root.appendingPathComponent("output", isDirectory: true)
+                guard (try? output.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+                    let alert = NSAlert()
+                    alert.messageText = "Choose a workspace containing an output folder."
+                    alert.runModal()
+                    return
+                }
+                watchFolder = output.path
+            }
+        }
         folderRow("Masters / Bounces", $mastersFolder)
         folderRow("Proxy & thumbnail cache", $proxyCache)
         toggle("Auto-process new drops", $autoProcess)
@@ -148,5 +173,177 @@ struct SettingsView: View {
                 if panel.runModal() == .OK, let url = panel.url { path.wrappedValue = url.path }
             }
         }
+    }
+}
+
+struct AgentCLIControls: View {
+    @AppStorage(Prefs.agentCLI) private var enabled = false
+    @AppStorage(Prefs.cineWorkspace) private var workspace = ""
+    @AppStorage("agentClaudeProfile") private var profile = ""
+    @AppStorage("agentExtraExecutables") private var extras = Data()
+    @State private var detected: [URL] = []
+    @Environment(AgentSession.self) private var session
+    @State private var prompt = ""
+    @State private var profiles: [String] = []
+    @State private var error: String?
+
+    private var extraPaths: [String] {
+        (try? JSONDecoder().decode([String].self, from: extras)) ?? []
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle("Allow agent CLI connection", isOn: $enabled)
+            if enabled {
+                TextField("Instructions for the agent", text: $prompt)
+                    .textFieldStyle(.roundedBorder)
+                ForEach(detected, id: \.self) { url in
+                    HStack {
+                        Button("Send to " + (url.lastPathComponent == "agy" ? "Antigravity" : url.lastPathComponent)) {
+                            send(url)
+                        }
+                        if url.lastPathComponent == "claude" {
+                            ForEach(profiles, id: \.self) { path in
+                                Button(URL(fileURLWithPath: path).lastPathComponent) { send(url, config: path) }
+                            }
+                        }
+                    }
+                    .disabled(session.running || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if detected.isEmpty { Text("No agent CLI detected.") }
+                if session.running { Button("Stop agent") { session.stop() } }
+                if !session.output.isEmpty {
+                    ScrollView { Text(session.output).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                        .frame(height: 120)
+                }
+                HStack {
+                    Button("Add Claude profile…") {
+                        if let url = pick(directory: true) { profile = url.path; refresh() }
+                    }
+                    Button("Refresh") { refresh() }
+                    Button("Add CLI…") {
+                        guard let url = pick(directory: false) else { return }
+                        guard FileManager.default.isExecutableFile(atPath: url.path) else {
+                            error = "Choose an executable file."
+                            return
+                        }
+                        if !extraPaths.contains(url.path) {
+                            extras = (try? JSONEncoder().encode(extraPaths + [url.path])) ?? extras
+                        }
+                        refresh()
+                    }
+                }
+                Text("open -b com.musicbydame.syncopate syncopate://auto-editor/rough-cut")
+                    .font(Theme.Fonts.mono(12)).textSelection(.enabled)
+                if let error { Text(error).foregroundStyle(.red) }
+            }
+        }
+        .onAppear { refresh() }
+        .onChange(of: enabled) { _, value in
+            if !value { session.stop() }
+            refresh()
+        }
+    }
+
+    private func refresh() {
+        let paths = (ProcessInfo.processInfo.environment["PATH"] ?? "").components(separatedBy: ":")
+        let dirs = paths + [Prefs.home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        let siblings = (try? fm.contentsOfDirectory(at: home, includingPropertiesForKeys: nil)) ?? []
+        let nested = (try? fm.contentsOfDirectory(at: home.appendingPathComponent(".claude/profiles"),
+                                                  includingPropertiesForKeys: nil)) ?? []
+        let candidates = siblings.filter { $0.lastPathComponent.hasPrefix(".claude-") || $0.lastPathComponent.hasPrefix(".claude_") } + nested
+        var profilePaths = candidates.filter { folder in
+            ["settings.json", ".claude.json", ".credentials.json"].contains { fm.fileExists(atPath: folder.appendingPathComponent($0).path) }
+        }.map(\.path)
+        if !profile.isEmpty { profilePaths.append(profile) }
+        profiles = Array(Set(profilePaths)).sorted()
+        let found = ["claude", "codex", "agy", "gemini", "opencode", "aider", "copilot"].compactMap { name in
+            dirs.filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0).appendingPathComponent(name) }
+                .first { fm.isExecutableFile(atPath: $0.path) }
+        }
+        detected = Array(Set(found + extraPaths.filter(fm.isExecutableFile(atPath:)).map { URL(fileURLWithPath: $0) }))
+            .sorted { $0.path < $1.path }
+    }
+
+    private func pick(directory: Bool) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = directory
+        panel.canChooseFiles = !directory
+        panel.showsHiddenFiles = true
+        panel.message = directory ? "Choose the Claude configuration directory for your second account." : "Choose a CLI executable."
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private func send(_ url: URL, config: String? = nil) {
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: workspace, isDirectory: &directory), directory.boolValue else {
+            error = "Choose a Cine3 workspace in Settings → Auto Editor first."
+            return
+        }
+        error = nil
+        session.start(url, prompt: prompt, workspace: workspace, config: config)
+    }
+}
+
+@MainActor @Observable
+final class AgentSession {
+    private var process: Process?
+    var running: Bool { process != nil }
+    private(set) var output = ""
+
+    func stop() {
+        if let process, process.isRunning { process.terminate() }
+    }
+
+    func start(_ url: URL, prompt: String, workspace: String, config: String?) {
+        guard !running else { return }
+        let task = Process()
+        task.executableURL = url
+        task.currentDirectoryURL = URL(fileURLWithPath: workspace)
+        // Keep leading dashes in user text from becoming CLI options.
+        let input = "Editing request: " + prompt
+        switch url.lastPathComponent {
+        case "codex": task.arguments = ["exec", "--skip-git-repo-check", "--", input]
+        case "claude", "agy", "gemini", "copilot": task.arguments = ["-p", input]
+        case "opencode": task.arguments = ["run", input]
+        case "aider": task.arguments = ["--message", input]
+        default: task.arguments = [input]
+        }
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = [url.deletingLastPathComponent().path, Prefs.home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
+        if let config { env["CLAUDE_CONFIG_DIR"] = config }
+        env["SYNCOPATE_ROUGH_CUT_URL"] = "syncopate://auto-editor/rough-cut"
+        task.environment = env
+        let pipe = Pipe()
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = pipe
+        task.standardError = pipe
+        do {
+            try task.run()
+            process = task
+            output = "Running " + url.lastPathComponent + "…"
+            Task {
+                let result = await Task.detached {
+                    var tail = Data()
+                    let reader = pipe.fileHandleForReading
+                    while let chunk = try reader.read(upToCount: 16384), !chunk.isEmpty {
+                        tail.append(chunk)
+                        if tail.count > 65536 { tail.removeFirst(tail.count - 65536) }
+                    }
+                    task.waitUntilExit()
+                    return String(decoding: tail, as: UTF8.self)
+                }.result
+                switch result {
+                case .success(let text):
+                    output = (task.terminationStatus == 0 ? "" : "Exit \(task.terminationStatus)\n") + (text.isEmpty ? "Finished." : text)
+                case .failure(let error):
+                    stop()
+                    output = error.localizedDescription
+                }
+                process = nil
+            }
+        } catch { output = error.localizedDescription }
     }
 }

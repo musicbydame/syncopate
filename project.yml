@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "2.0"
+    CURRENT_PROJECT_VERSION: "2"
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     DEVELOPMENT_TEAM: ""
@@ -29,7 +29,12 @@ targets:
     info:
       path: Syncopate/Info.plist
       properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Syncopate
+        CFBundleURLTypes:
+          - CFBundleURLName: com.musicbydame.syncopate.auto-editor
+            CFBundleURLSchemes: [syncopate]
         CFBundleName: Syncopate
         LSApplicationCategoryType: public.app-category.video
         ATSApplicationFontsPath: Fonts

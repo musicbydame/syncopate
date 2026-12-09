@@ -10,6 +10,9 @@ enum Prefs {
     /// true: open with nothing selected (clips, their linked audio and edits stay in the rail); false: reopen the newest clip.
     static let startFresh = "startFresh"
 
+    static let cineWorkspace = "cineWorkspace"
+    static let agentCLI = "autoEditorAgentCLI"
+
     // Audio & Sync
     static let syncConfidence = "syncConfidence"
     /// true: masters are auto-aligned and the waveform is locked; false: free edit, drag the master by hand.

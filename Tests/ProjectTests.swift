@@ -6,6 +6,13 @@ private func clip(_ track: Int, _ start: Double, _ length: Double) -> TrackClip 
     TrackClip(path: "/x.mov", track: track, start: start, sourceIn: 0, length: length, sourceDuration: length)
 }
 
+@Test func roughCutCentersExcerptsAndPreservesShortShots() {
+    let long = TrackClip.roughCutShot(path: "long.mov", duration: 9)
+    #expect(long.sourceIn == 3 && long.length == 3)
+    let short = TrackClip.roughCutShot(path: "short.mov", duration: 1)
+    #expect(short.sourceIn == 0 && short.length == 1)
+}
+
 @Test func insertBumpsToAFreeTrackAndSplitKeepsSourceTime() {
     var p = Project()
     p.insert(clip(0, 0, 10))

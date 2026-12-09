@@ -139,6 +139,51 @@ final class ProjectEditor {
         }
     }
 
+    private(set) var buildingCut = false
+    private(set) var cutStatus: String?
+
+    func buildRoughCut(in workspace: URL) async {
+        guard !buildingCut else { return }
+        buildingCut = true
+        cutStatus = nil
+        defer { buildingCut = false }
+        do {
+            let files = try FileManager.default.contentsOfDirectory(
+                at: workspace.appendingPathComponent("raws"), includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles])
+            let videos = files.filter { DropQueue.videoExtensions.contains($0.pathExtension.lowercased()) }
+                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            var shots: [TrackClip] = []
+            for url in videos {
+                let asset = AVURLAsset(url: url)
+                guard let (duration, tracks) = try? await asset.load(.duration, .tracks),
+                      duration.seconds.isFinite, duration.seconds > 0,
+                      let video = tracks.first(where: { $0.mediaType == .video }),
+                      let (size, transform) = try? await video.load(.naturalSize, .preferredTransform) else { continue }
+                let box = CGRect(origin: .zero, size: size).applying(transform)
+                var shot = TrackClip.roughCutShot(path: url.path, duration: duration.seconds)
+                if box.height > 0 { shot.aspect = box.width / box.height }
+                shots.append(shot)
+            }
+            guard !shots.isEmpty else {
+                cutStatus = "No readable MOV, MP4 or M4V videos in raws/."
+                return
+            }
+            change { project in
+                var start = project.duration
+                for var shot in shots {
+                    shot.start = start
+                    project.insert(shot)
+                    start = shot.end
+                }
+            }
+            selection = Set(shots.map(\.id))
+            cutStatus = "Added \(shots.count) of \(videos.count) shots. Open Editor to review."
+        } catch {
+            cutStatus = "Couldn’t read raws/: " + error.localizedDescription
+        }
+    }
+
     func importFiles() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.movie, .audio]
