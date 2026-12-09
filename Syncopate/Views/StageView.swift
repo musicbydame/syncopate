@@ -8,7 +8,7 @@ struct StageView: View {
     @AppStorage(Prefs.safeZones) private var zones = "ig"
 
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack(alignment: .bottom) {
             ZStack {
                 Color.black
                 if queue.selected != nil {
@@ -22,6 +22,10 @@ struct StageView: View {
             }
             .animation(Theme.Motion.enter, value: queue.selection)
             transport
+                .frame(maxWidth: 720)
+                .liquidGlass(in: Capsule(), tint: .black.opacity(0.3))
+                .environment(\.colorScheme, .dark)  // glass over footage reads light-on-dark in both themes
+                .padding(.horizontal, 16).padding(.bottom, 14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .editorPanel()
@@ -87,8 +91,6 @@ struct StageView: View {
         .foregroundStyle(Theme.slate)
         .disabled(clip == nil)
         .frame(height: 48)
-        .background(Theme.surface)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
     @ViewBuilder private func flag(_ text: String, on: Bool) -> some View {
