@@ -744,7 +744,7 @@ struct GlassOrbButton: View {
             .padding(.horizontal, 14)
             .frame(height: 36)
             .background(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                Capsule()
                     .fill(
                         primary
                             ? AnyShapeStyle(Theme.sunsetButton)
@@ -752,15 +752,17 @@ struct GlassOrbButton: View {
                     )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                Capsule()
                     .strokeBorder(
                         primary ? Color.clear : (hovering ? Theme.line2 : Theme.line),
                         lineWidth: 1
                     )
             )
+            .overlay { if primary { Glass.shine } }
+            .shadow(color: primary ? Color(hex: 0x2D58F0, opacity: 0.35) : .clear, radius: 10, y: 4)
             .brightness(primary && hovering && !disabled ? 0.05 : 0)
             .opacity(disabled ? 0.45 : 1)
-            .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(disabled)
@@ -791,7 +793,7 @@ struct MiniPillButton: View {
                 .padding(.horizontal, 10)
                 .frame(height: 30)
                 .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(
+                    Capsule().fill(
                         warning
                             ? AnyShapeStyle(Theme.red.opacity(hovering ? 0.16 : 0.08))
                             : (active
@@ -800,16 +802,17 @@ struct MiniPillButton: View {
                     )
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(
+                    Capsule().strokeBorder(
                         warning
                             ? Theme.red.opacity(0.6)
                             : (active ? Color.clear : (hovering ? Theme.line2 : Theme.line)),
                         lineWidth: 1
                     )
                 )
+                .overlay { if active { Glass.shine } }
                 .brightness(active && hovering && !disabled ? 0.05 : 0)
                 .opacity(disabled ? 0.45 : 1)
-                .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .contentShape(Capsule())
                 .fixedSize()
         }
         .buttonStyle(.plain)
@@ -860,6 +863,7 @@ struct GlassSegmentBar<T: Hashable>: View {
     var options: [(T, String)]
     @Binding var selection: T
     @State private var hoveredTab: T?
+    @Namespace private var thumb
 
     var body: some View {
         HStack(spacing: 0) {
@@ -868,9 +872,6 @@ struct GlassSegmentBar<T: Hashable>: View {
                 let label = item.1
                 let isOn = selection == val
                 let isHov = hoveredTab == val
-                if idx > 0 {
-                    Rectangle().fill(Theme.line).frame(width: 1, height: 30)
-                }
                 Button {
                     withAnimation(Theme.Motion.micro) { selection = val }
                 } label: {
@@ -886,11 +887,17 @@ struct GlassSegmentBar<T: Hashable>: View {
                     }
                     .lineLimit(1)
                     .fixedSize()
-                    .foregroundStyle(isOn ? Theme.surface : (isHov ? Theme.slate : Theme.muted))
-                    .padding(.horizontal, 11)
-                    .frame(height: 30)
-                    .background(isOn ? Theme.slate : (isHov ? Theme.hover : Color.clear))
-                    .contentShape(Rectangle())
+                    .foregroundStyle(isOn || isHov ? Theme.slate : Theme.muted)
+                    .padding(.horizontal, 12)
+                    .frame(height: 26)
+                    .background {
+                        if isOn {
+                            Glass.Lens().matchedGeometryEffect(id: "thumb", in: thumb)
+                        } else if isHov {
+                            Capsule().fill(Theme.hover.opacity(0.6))
+                        }
+                    }
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isOn ? .isSelected : [])
@@ -900,9 +907,9 @@ struct GlassSegmentBar<T: Hashable>: View {
                 }
             }
         }
-        .background(Theme.surface.opacity(0.65))
-        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+        .padding(2)
+        .background(Capsule().fill(Theme.surface3.opacity(0.55)))
+        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
         .accessibilityElement(children: .contain)  // callers name the group with .accessibilityLabel
     }
 

@@ -62,3 +62,23 @@ extension Glass {
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
 }
+
+extension Glass {
+    /// Top-half specular sheen laid over gradient buttons.
+    static var shine: some View {
+        Capsule()
+            .fill(LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0)], startPoint: .top, endPoint: .center))
+            .padding(.horizontal, 6).padding(.top, 1)
+            .allowsHitTesting(false)
+    }
+
+    /// Selected-control lens: a raised, lit capsule (white in light mode, frosted in dark).
+    struct Lens: View {
+        var body: some View {
+            Capsule()
+                .fill(Theme.adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightOpacity: 0.92, darkOpacity: 0.14))
+                .overlay(Capsule().strokeBorder(Glass.rim, lineWidth: 1))
+                .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
+        }
+    }
+}
