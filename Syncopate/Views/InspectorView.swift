@@ -15,7 +15,14 @@ struct InspectorView: View {
             Divider().overlay(Theme.line)
             clipCard
                 .padding(16)
+            if let clip = queue.selected {
+                PresetChips { p in
+                    var e = clip.edit; e.apply(p); return e == clip.edit
+                } apply: { p in queue.updateEdit(clip.id) { $0.apply(p) } }
+                    .padding([.horizontal, .bottom], 16)
+            }
             EditorialTabBar(options: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)
+                .accessibilityLabel("Inspector")
                 .padding(.horizontal, 16)
             Group {
                 switch tab {
@@ -74,5 +81,21 @@ struct InspectorView: View {
         if let clip = queue.selected {
             ScrollView { FXInspectorView(clip: clip) }.scrollIndicators(.never)
         }
+    }
+}
+
+/// One-click presets as wrapping pills; the one matching the current values is lit. Reel and Editor inspectors.
+struct PresetChips: View {
+    var isOn: (Preset) -> Bool
+    var apply: (Preset) -> Void
+
+    var body: some View {
+        FlowHStack(spacing: 6) {
+            ForEach(Preset.all, id: \.self) { p in
+                MiniPillButton(title: p.name, active: isOn(p)) { withAnimation(Theme.Motion.short) { apply(p) } }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Presets")
     }
 }

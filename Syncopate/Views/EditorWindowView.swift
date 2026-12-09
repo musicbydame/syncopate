@@ -7,6 +7,18 @@ struct EditorWindowView: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            if !editor.missing.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.red)
+                    Text(editor.missing.count == 1 ? "1 missing file" : "\(editor.missing.count) missing files")
+                        .font(Theme.Fonts.medium(12.5)).foregroundStyle(Theme.slate)
+                    Spacer()
+                    MiniPillButton(title: "Relink…") { editor.relink() }
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 38)
+                .editorPanel()
+            }
             HStack(spacing: 8) {
                 MediaBin().frame(width: 260)
                 EditorStage()
@@ -71,7 +83,7 @@ private struct MediaBin: View {
                 Button { editor.importFiles() } label: { Image(systemName: "plus").font(.system(size: 13, weight: .medium)) }
                     .buttonStyle(.plain).foregroundStyle(Theme.muted)
                     .keyboardShortcut("i", modifiers: .command)
-                    .help("Import clips onto V1, end to end")
+                    .iconLabel("Import clips", key: "⌘I")
             }
             .padding(.horizontal, 16).frame(height: 50)
             Divider().overlay(Theme.line)
@@ -93,6 +105,9 @@ private struct MediaBin: View {
                         .contentShape(Rectangle())
                         .draggable(clip.url)
                         .onTapGesture(count: 2) { editor.add([clip.url]) }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction(named: "Add to timeline") { editor.add([clip.url]) }
                         .contextMenu {
                             Button("Add to V1 (Main)") { editor.add([clip.url], track: 0) }
                             Button("Add to V2 (Overlay)") { editor.add([clip.url], track: 1) }
@@ -123,15 +138,19 @@ private struct EditorStage: View {
                     EditorCaptionLayer(project: editor.project, time: editor.time)
                     if !editor.project.landscape { SafeZoneOverlay(mode: zones) }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Preview")
+                .accessibilityAddTraits(.updatesFrequently)
                 .aspectRatio(canvas.width / canvas.height, contentMode: .fit)
                 .onTapGesture { editor.toggle() }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: 14) {
                 Button { editor.toggle() } label: { Image(systemName: editor.isPlaying ? "pause.fill" : "play.fill") }
+                    .accessibilityLabel(editor.isPlaying ? "Pause" : "Play")
                     .help("Play / Pause (Space)")
                 Button { editor.splitAtPlayhead() } label: { Image(systemName: "scissors") }
-                    .help("Split at playhead")
+                    .iconLabel("Split at playhead", key: "⌘K")
                 Text(Timecode.smpte(editor.time)).foregroundStyle(Theme.slate)
                 Rectangle().fill(Theme.line2).frame(width: 1, height: 14)
                 Text(Timecode.smpte(editor.project.duration)).foregroundStyle(Theme.muted)
@@ -157,7 +176,13 @@ private struct EditorInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             GlassSegmentBar(options: [("clip", "Clip"), ("captions", "Captions"), ("fx", "FX")], selection: $tab)
+                .accessibilityLabel("Inspector")
                 .padding(.horizontal, 12).frame(height: 50)
+            Divider().overlay(Theme.line)
+            PresetChips { p in
+                var q = editor.project; q.apply(p); return q == editor.project
+            } apply: { p in editor.change { $0.apply(p) } }
+                .padding(12)
             Divider().overlay(Theme.line)
             switch tab {
             case "clip": ClipInspector()
@@ -194,6 +219,7 @@ private struct EditorFXPanel: View {
                             set: { v in editor.change(key: "fxIntensity") { $0.fxIntensity = v } }),
                                in: 0.25...1.5)
                             .tint(Theme.accent)
+                            .accessibilityLabel("Intensity")
                         Text("\(Int((p.fxIntensity * 100).rounded()))%")
                             .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted).frame(width: 38, alignment: .trailing)
                     }
@@ -203,6 +229,7 @@ private struct EditorFXPanel: View {
                         GlassSegmentBar(options: [(0.5, "½×"), (1.0, "1×"), (2.0, "2×")], selection: Binding(
                             get: { p.fxSpeed },
                             set: { v in editor.change { $0.fxSpeed = v } }))
+                        .accessibilityLabel("Rate")
                     }
                 }
                 .padding(10)
@@ -249,6 +276,7 @@ private struct EditorCaptionsPanel: View {
                             ForEach(0..<p.tracks, id: \.self) { t in Text("V\(t + 1) only").tag(Int?.some(t)) }
                         }
                         .labelsHidden().pickerStyle(.menu)
+                        .accessibilityLabel("Listen to")
                     }
                     if let status = editor.captionStatus {
                         Text(status.label).font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
@@ -266,7 +294,15 @@ private struct EditorCaptionsPanel: View {
                         }
                     }
                     if let error = editor.captionError {
-                        Text(error).font(Theme.Fonts.body(12)).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true)
+                        let message = error.localizedDescription
+                        switch error as? Transcriber.Failure {
+                        case .noCLI?: ErrorFix(message, fix: "Get Homebrew") { NSWorkspace.shared.open(URL(string: "https://brew.sh")!) }
+                        case .noAudio? where source != nil:
+                            ErrorFix(message, fix: "All tracks") { source = nil; editor.transcribeCaptions(track: nil) }
+                        case .noAudio?: ErrorFix(message)
+                        case .noSpeech?: ErrorFix(message, fix: "Add caption") { editor.captionError = nil; editor.addCaption() }
+                        default: ErrorFix(message, fix: "Retry") { editor.transcribeCaptions(track: source) }
+                        }
                     }
                 }
 
@@ -279,10 +315,12 @@ private struct EditorCaptionsPanel: View {
                     }
                     GlassSegmentBar(options: CaptionPosition.allCases.map { ($0, $0.title) },
                                     selection: Binding(get: { p.captionPosition }, set: { v in editor.change { $0.captionPosition = v } }))
+                        .accessibilityLabel("Caption position")
                     HStack {
                         Text("Size").font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
                         Slider(value: Binding(get: { editor.project.captionSize }, set: { v in editor.change(key: "captionSize") { $0.captionSize = v } }),
                                in: 0.7...1.3)
+                            .accessibilityLabel("Caption size")
                         Text("\(Int((p.captionSize * 100).rounded()))%").font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.slate)
                     }
                 }
@@ -292,7 +330,7 @@ private struct EditorCaptionsPanel: View {
                         Text("Lines").font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
                         Spacer()
                         Button { editor.addCaption() } label: { Image(systemName: "plus") }
-                            .buttonStyle(.plain).foregroundStyle(Theme.accent).help("Add a line at the playhead")
+                            .buttonStyle(.plain).foregroundStyle(Theme.accent).iconLabel("Add caption")
                     }
                     ForEach(p.captions) { line in
                         CaptionRow(line: line, focused: $focused)
@@ -317,8 +355,10 @@ private struct CaptionRow: View {
         HStack(spacing: 6) {
             Button(Timecode.short(line.start)) { editor.seek(line.start) }
                 .buttonStyle(.plain).font(Theme.Fonts.mono(11)).foregroundStyle(Theme.muted).frame(width: 34)
+                .accessibilityLabel("Jump to \(Timecode.short(line.start))").help("Jump to line")
             TextField("", text: $draft)
                 .textFieldStyle(.roundedBorder).font(Theme.Fonts.body(12))
+                .accessibilityLabel("Caption line")
                 .focused(focused, equals: line.id)
                 .onSubmit { focused.wrappedValue = nil }
                 .onChange(of: draft) { _, v in
@@ -327,7 +367,7 @@ private struct CaptionRow: View {
                     }
                 }
             Button { editor.deleteCaption(line.id) } label: { Image(systemName: "minus.circle") }
-                .buttonStyle(.plain).foregroundStyle(Theme.muted)
+                .buttonStyle(.plain).foregroundStyle(Theme.muted).iconLabel("Delete line")
         }
         .onChange(of: line.text, initial: true) { _, t in if focused.wrappedValue != line.id { draft = t } }
     }
@@ -379,6 +419,7 @@ private struct ClipInspector: View {
                         ForEach([("arrow.up.left", 0.0, 0.0), ("arrow.up.right", 1, 0), ("arrow.down.left", 0, 1), ("arrow.down.right", 1, 1)], id: \.0) { icon, cx, cy in
                             Button { corner(c, cx, cy) } label: { Image(systemName: icon).frame(width: 26, height: 22) }
                                 .buttonStyle(.bordered)
+                                .iconLabel("\(cy == 0 ? "Top" : "Bottom") \(cx == 0 ? "left" : "right")")
                         }
                     }
                 }
@@ -407,7 +448,7 @@ private struct ClipInspector: View {
                 Spacer()
                 Text("\(Int((c[keyPath: kp] * 100).rounded()))%").font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.slate)
             }
-            Slider(value: binding(c, kp, label), in: range)
+            Slider(value: binding(c, kp, label), in: range).accessibilityLabel(label)
         }
     }
 }
@@ -535,26 +576,29 @@ private struct EditorTimeline: View {
     private var toolbar: some View {
         @Bindable var editor = editor
         return HStack(spacing: 10) {
+            Text(editor.name).font(Theme.Fonts.medium(12.5)).foregroundStyle(Theme.slate).lineLimit(1)
+            Rectangle().fill(Theme.line2).frame(width: 1, height: 16)
             MiniPillButton(title: "+ Track") { editor.addTrack() }
-                .help("Add an overlay video track on top")
+                .accessibilityLabel("Add track")
+                .help("Add overlay track")
             MiniPillButton(title: "Split") { editor.splitAtPlayhead() }
                 .disabled(editor.project.clips.isEmpty)
-                .help("Split at playhead")
+                .help("Split at playhead (⌘K)")
             Rectangle().fill(Theme.line2).frame(width: 1, height: 16)
 
             if !editor.selection.isEmpty {
                 GlassChip("\(editor.selection.count) selected", tone: .violet)
-                MiniPillButton(title: "Copy") { editor.copySelected() }.help("Copy selected clips")
-                MiniPillButton(title: "Duplicate") { editor.duplicateSelected() }.help("Duplicate selected clips")
-                MiniPillButton(title: "Delete", warning: true) { editor.deleteSelected() }.help("Delete selected clips (⌫)")
+                MiniPillButton(title: "Copy") { editor.copySelected() }.help("Copy (⌘C)")
+                MiniPillButton(title: "Duplicate") { editor.duplicateSelected() }.help("Duplicate (⌘D)")
+                MiniPillButton(title: "Delete", warning: true) { editor.deleteSelected() }.help("Delete (⌫)")
             }
             if editor.canPaste {
-                MiniPillButton(title: "Paste") { editor.paste() }.help("Paste at playhead")
+                MiniPillButton(title: "Paste") { editor.paste() }.help("Paste at playhead (⌘V)")
             }
             Spacer()
-            Image(systemName: "minus.magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.muted)
-            Slider(value: $editor.zoom, in: 8...240).frame(width: 140).tint(Theme.accent)
-            Image(systemName: "plus.magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.muted)
+            Image(systemName: "minus.magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.muted).accessibilityHidden(true)
+            Slider(value: $editor.zoom, in: 8...240).frame(width: 140).tint(Theme.accent).iconLabel("Zoom")
+            Image(systemName: "plus.magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.muted).accessibilityHidden(true)
         }
         .padding(.horizontal, 12)
         .frame(height: 38)
@@ -570,7 +614,7 @@ private struct EditorTimeline: View {
             Spacer(minLength: 0)
             Button { editor.addCaption() } label: { Image(systemName: "plus").font(.system(size: 10, weight: .semibold)) }
                 .buttonStyle(.plain).foregroundStyle(Theme.accent).padding(.trailing, 10)
-                .help("Add a caption at the playhead")
+                .iconLabel("Add caption")
         }
         .frame(width: headerW, height: capH)
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
@@ -594,6 +638,7 @@ private struct EditorTimeline: View {
             }
         }
         .frame(width: headerW, height: laneH)
+        .accessibilityElement(children: .combine)
         .background(isMain ? Theme.surface2.opacity(0.45) : .clear)
         .overlay(alignment: .top) { Rectangle().fill(t == editor.project.tracks - 1 ? Theme.line2 : Theme.line).frame(height: 1) }
     }
@@ -614,6 +659,7 @@ private struct EditorTimeline: View {
             }
         }
         .frame(width: headerW, height: fxH)
+        .accessibilityElement(children: .combine)
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
@@ -718,6 +764,9 @@ private struct CaptionChip: View {
                 })
             .contextMenu { Button("Delete Caption", role: .destructive) { editor.deleteCaption(line.id) } }
             .help(line.text)
+            .accessibilityLabel("Caption: \(line.text), \(Timecode.short(line.start))–\(Timecode.short(line.end))")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { editor.seek(line.start) }
     }
 }
 
@@ -759,7 +808,11 @@ private struct EditorFXChip: View {
             Divider()
             Button("Delete FX", role: .destructive) { editor.deleteFXClip(item.id) }
         }
-        .help("\(item.fx.title) (\(Timecode.short(f.start))–\(Timecode.short(f.end))) — drag edges to resize")
+        .help("\(item.fx.title) (\(Timecode.short(f.start))–\(Timecode.short(f.end)))")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(item.fx.title) effect, \(Timecode.short(f.start))–\(Timecode.short(f.end))")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { editor.seek(f.start) }
     }
 
     private func edge(_ part: Part) -> some View {
@@ -820,6 +873,7 @@ private struct ClipBlock: View {
         let selected = editor.selection.contains(clip.id)
         let isGroupMoving = selected && editor.selection.count > 1 && (groupDrag.dx != 0 || groupDrag.dTrack != 0)
         let tint = clipTint(clip)
+        let offline = editor.missing.contains(clip.path)
         let shownTrack = isGroupMoving ? min(max(0, c.track + groupDrag.dTrack), editor.project.tracks - 1) : c.track
         let shownX = max(0, CGFloat(c.start) * zoom + (isGroupMoving ? groupDrag.dx : 0))
 
@@ -827,13 +881,16 @@ private struct ClipBlock: View {
             edge(.left)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Image(systemName: clip.freeze ? "snowflake" : (clip.hasVideo ? (clip.fill ? "film" : "pip") : "waveform"))
+                    Image(systemName: offline ? "exclamationmark.triangle.fill" : clip.freeze ? "snowflake" : (clip.hasVideo ? (clip.fill ? "film" : "pip") : "waveform"))
                         .font(.system(size: 10.5))
+                        .foregroundStyle(offline ? Theme.red : Theme.slate)
                     Text(clip.name).font(Theme.Fonts.medium(11.5)).strikethrough(!clip.enabled).lineLimit(1)
                 }
                 HStack(spacing: 5) {
                     Text(Timecode.short(c.length)).font(Theme.Fonts.mono(10)).foregroundStyle(Theme.slate.opacity(0.75))
-                    if clip.freeze {
+                    if offline {
+                        Text("OFFLINE").font(Theme.Fonts.mono(9, weight: .semibold)).foregroundStyle(Theme.red)
+                    } else if clip.freeze {
                         Text("HOLD").font(Theme.Fonts.mono(9, weight: .semibold)).foregroundStyle(Theme.amber)
                     } else if abs(clip.speed - 1.0) > 0.01 {
                         Text(String(format: "%.2g×", clip.speed)).font(Theme.Fonts.mono(9, weight: .semibold)).foregroundStyle(Theme.accent)
@@ -854,7 +911,7 @@ private struct ClipBlock: View {
         .frame(width: max(16, CGFloat(c.length) * zoom), height: laneH - 10)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(tint.opacity(selected ? 0.55 : 0.28)))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .strokeBorder(selected ? Theme.accent : tint.opacity(0.65), lineWidth: selected ? 2 : 1))
+            .strokeBorder(selected ? Theme.accent : offline ? Theme.red : tint.opacity(0.65), lineWidth: selected || offline ? 2 : 1))
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .opacity(!clip.enabled ? 0.35 : (ghost == nil && !isGroupMoving ? 1 : 0.85))
         .offset(x: shownX, y: y(shownTrack) + 5)
@@ -863,6 +920,10 @@ private struct ClipBlock: View {
             editor.select(clip.id, toggle: flags.contains(.command) || flags.contains(.shift))
         }
         .contextMenu {
+            if offline {
+                Button("Relink…") { editor.relink(clip.path) }
+                Divider()
+            }
             Button("Cut") { ensureSelected(); editor.cutSelected() }
             Button("Copy") { ensureSelected(); editor.copySelected() }
             Button("Paste at Playhead") { editor.paste() }.disabled(!editor.canPaste)
@@ -919,6 +980,11 @@ private struct ClipBlock: View {
             Button("Delete", role: .destructive) { ensureSelected(); editor.deleteSelected() }
         }
         .help("\(clip.name) (\(Timecode.short(clip.length)))")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(clip.name), V\(clip.track + 1), \(Timecode.short(clip.start))–\(Timecode.short(clip.end))")
+        .accessibilityValue(clip.enabled ? "" : "Disabled")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { editor.select(clip.id) }
     }
 
     private func ensureSelected() {

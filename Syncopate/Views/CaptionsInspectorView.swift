@@ -13,7 +13,7 @@ struct CaptionsInspectorView: View {
     @State private var job: Task<Void, Never>?
     @State private var jobLabel = ""
     @State private var jobProgress = 0.0
-    @State private var error: String?
+    @State private var error: ErrorFix?
     @State private var stemTargeted = false
     @State private var lyrics: String?
     @State private var lyricsInput = ""
@@ -64,10 +64,7 @@ struct CaptionsInspectorView: View {
                 }
                 .transition(.opacity)
             }
-            if let error {
-                Text(error).font(Theme.Fonts.body(12)).foregroundStyle(Theme.red)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            }
+            if let error { error }
             HStack {
                 Spacer()
                 if edit.vocalPath != nil {
@@ -87,7 +84,7 @@ struct CaptionsInspectorView: View {
             return true
         } isTargeted: { t in withAnimation(Theme.Motion.micro) { stemTargeted = t } }
         .animation(Theme.Motion.short, value: job != nil)
-        .help(clip.isLinked ? "A vocal stem bounced from the same session lines up with the master." : "Link a master first: the stem is placed at the master's offset.")
+        .help(clip.isLinked ? "A vocal stem bounced from the same session lines up with the audio file." : "Link an audio file first: the stem is placed at its offset.")
     }
 
     // MARK: Lyrics
@@ -123,7 +120,7 @@ struct CaptionsInspectorView: View {
             }
             HStack {
                 Spacer()
-                MiniPillButton(title: "Find on Genius") { NSWorkspace.shared.open(Genius.searchURL(songTitle)) }
+                MiniPillButton(title: "Find on Genius") { findOnGenius() }
             }
         }
         .padding(12)
@@ -161,20 +158,27 @@ struct CaptionsInspectorView: View {
                     transcribe(lyricsOverride: text)
                 } catch is CancellationError {
                 } catch {
-                    if !Task.isCancelled { self.error = error.localizedDescription }
+                    guard !Task.isCancelled else { return }
+                    if case Genius.Failure.noLyrics = error, let url = Genius.normalizedURL(s) {
+                        self.error = ErrorFix(error.localizedDescription, fix: "Open page") { NSWorkspace.shared.open(url) }
+                    } else {
+                        self.error = ErrorFix(error.localizedDescription, fix: "Retry") { linkLyrics() }
+                    }
                 }
             }
         } else if s.lowercased().hasPrefix("http://") || s.lowercased().hasPrefix("https://") {
-            error = "That's not a Genius link. Paste a genius.com lyrics page, or the lyrics text."
+            error = ErrorFix("Not a Genius link.", fix: "Find on Genius") { findOnGenius() }
         } else if Lyrics.words(s).count >= 4 {
             setLyrics(s)
             lyricsInput = ""
             lyricsFocused = false
             transcribe(lyricsOverride: s)
         } else {
-            error = "Paste a Genius link or the full lyrics."
+            error = ErrorFix("Too short for lyrics.", fix: "Find on Genius") { findOnGenius() }
         }
     }
+
+    private func findOnGenius() { NSWorkspace.shared.open(Genius.searchURL(songTitle)) }
 
     private func setLyrics(_ text: String?, for key: String) {
         var all = UserDefaults.standard.dictionary(forKey: Prefs.lyrics) as? [String: String] ?? [:]
@@ -200,13 +204,25 @@ struct CaptionsInspectorView: View {
                 let lines = aligned ?? Captions.group(result)
                 withAnimation(Theme.Motion.enter) { queue.updateEdit(id) { $0.captions = lines } }
                 if self.clip.id == id {
-                    if lines.isEmpty { error = "No vocals found. Add lines by hand below." }
-                    else if linkedLyrics != nil, aligned == nil { error = "The linked lyrics didn't match what's sung in this clip, so these are the heard words." }
+                    if lines.isEmpty { error = failed(Transcriber.Failure.noSpeech) }
+                    else if linkedLyrics != nil, aligned == nil {
+                        error = ErrorFix("Lyrics didn't match. Showing heard words.", fix: "Remove lyrics") { setLyrics(nil); error = nil }
+                    }
                 }
             } catch is CancellationError {
             } catch {
-                if !Task.isCancelled && self.clip.id == id { self.error = error.localizedDescription }
+                if !Task.isCancelled && self.clip.id == id { self.error = failed(error) }
             }
+        }
+    }
+
+    private func failed(_ e: Error) -> ErrorFix {
+        let message = e.localizedDescription
+        switch e as? Transcriber.Failure {
+        case .noCLI?: return ErrorFix(message, fix: "Get Homebrew") { NSWorkspace.shared.open(URL(string: "https://brew.sh")!) }
+        case .noAudio?: return clip.isLinked ? ErrorFix(message) : ErrorFix(message, fix: "Choose audio file…") { queue.pickMaster(for: clip.id) }
+        case .noSpeech?: return ErrorFix(message, fix: "Add line") { addLine() }
+        default: return ErrorFix(message, fix: "Retry") { transcribe() }
         }
     }
 
@@ -244,12 +260,14 @@ struct CaptionsInspectorView: View {
                 Spacer()
                 GlassSegmentBar(options: CaptionPosition.allCases.map { ($0, $0.title) }, selection: Binding(
                     get: { edit.captionPosition }, set: { v in queue.updateEdit(clip.id) { $0.captionPosition = v } }))
+                    .accessibilityLabel("Caption position")
             }
             HStack(spacing: 10) {
                 label("Size")
                 Slider(value: Binding(get: { edit.captionSize }, set: { v in queue.updateEdit(clip.id, persist: false) { $0.captionSize = v } }),
                        in: 0.7...1.3) { editing in if !editing { queue.updateEdit(clip.id) { _ in } } }
                     .tint(Theme.accent)
+                    .accessibilityLabel("Caption size")
                 Text("\(Int((edit.captionSize * 100).rounded()))%")
                     .font(Theme.Fonts.mono(12.5)).foregroundStyle(Theme.muted).frame(width: 40, alignment: .trailing)
             }
@@ -299,6 +317,7 @@ struct StyleTile: View {
     var selected: Bool
     var action: () -> Void
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let sample = CaptionLine(words: [
         CaptionWord(text: "Lights", start: 0.15, end: 0.55),
@@ -311,7 +330,7 @@ struct StyleTile: View {
             VStack(spacing: 6) {
                 ZStack {
                     Color.black
-                    if hovering || selected {
+                    if hovering || (selected && !reduceMotion) {  // Reduce Motion: no looping preview without a hover
                         SwiftUI.TimelineView(.animation) { ctx in
                             let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6)
                             preview(t)
@@ -328,6 +347,9 @@ struct StyleTile: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(style.title)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .onHover { h in withAnimation(Theme.Motion.micro) { hovering = h } }
         .help(style.blurb)
     }
@@ -358,10 +380,10 @@ private struct LineRow: View {
                     Text(String(format: "%.2f", line.start)).font(Theme.Fonts.mono(11.5, weight: .medium))
                         .foregroundStyle(live ? Theme.accent : Theme.muted).frame(width: 40, alignment: .leading)
                 }
-                .buttonStyle(.plain).help("Jump to this line")
+                .buttonStyle(.plain).accessibilityLabel(String(format: "Jump to %.2f s", line.start)).help("Jump to line")
                 LineField(line: line, focused: focused) { replace($0) }
                 Button { remove(line) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
-                    .buttonStyle(.plain).foregroundStyle(Theme.faint).help("Delete line")
+                    .buttonStyle(.plain).foregroundStyle(Theme.faint).iconLabel("Delete line")
             }
             if open {
                 HStack(spacing: 6) {
@@ -393,6 +415,7 @@ private struct LineField: View {
         TextField("", text: $draft)
             .textFieldStyle(.plain)
             .font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+            .accessibilityLabel("Caption line")
             .focused(focused, equals: line.id)
             .onSubmit { focused.wrappedValue = nil }
             .onAppear { draft = line.text }

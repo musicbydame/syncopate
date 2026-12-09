@@ -113,7 +113,7 @@ enum Theme {
     static let slate = adaptive(light: 0x0D1526, dark: 0xECF2FC)
     static let silver = adaptive(light: 0x2A3854, dark: 0xC8D5EC)
     static let muted = adaptive(light: 0x4C5E7D, dark: 0x8FA2C2)
-    static let faint = adaptive(light: 0x6B7E9E, dark: 0x6E81A3)
+    static let faint = adaptive(light: 0x586986, dark: 0x7B8CAC)  // ≥4.5:1 on every panel surface and hover
 
     // Accents & semantic colors (mapped cleanly for Light + Dark legibility)
     static let violet = adaptive(light: 0x4622BC, dark: 0x7A5CFF)
@@ -147,23 +147,30 @@ enum Theme {
     static let hypeddit = amber
 
     enum Fonts {
-        static func display(_ size: CGFloat) -> Font { .custom("ApfelGrotezk-Mittel", size: size) }
-        static func serif(_ size: CGFloat) -> Font { .custom("ApfelGrotezk-Regular", size: size) }
-        static func body(_ size: CGFloat = 14) -> Font { .custom("ApfelGrotezk-Regular", size: size) }
-        static func medium(_ size: CGFloat = 14) -> Font { .custom("ApfelGrotezk-Mittel", size: size) }
+        static func display(_ size: CGFloat) -> Font { .custom("SpaceGrotesk-Medium", size: size) }
+        static func serif(_ size: CGFloat) -> Font { .custom("SpaceGrotesk-Regular", size: size) }
+        static func body(_ size: CGFloat = 14) -> Font { .custom("SpaceGrotesk-Regular", size: size) }
+        static func medium(_ size: CGFloat = 14) -> Font { .custom("SpaceGrotesk-Medium", size: size) }
         static func mono(_ size: CGFloat = 12, weight: Font.Weight = .regular) -> Font {
             let isHeavy = weight == .medium || weight == .semibold || weight == .bold || weight == .heavy || weight == .black
-            return .custom(isHeavy ? "ApfelGrotezk-Mittel" : "ApfelGrotezk-Regular", size: size).monospacedDigit()
+            return .custom(isHeavy ? "SpaceGrotesk-Medium" : "SpaceGrotesk-Regular", size: size).monospacedDigit()
         }
     }
 
+    /// UI motion tokens. With Reduce Motion on they are nil, so every caller changes state instantly.
+    /// Read per use (not cached) so toggling the setting applies without a relaunch. The playhead never goes through these.
     enum Motion {
-        static let micro = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.12)
-        static let short = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.20)
-        static let enter = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.28)
-        static let move = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.28)
-        static let draw = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.55)
-        static let glide = Animation.smooth(duration: 0.12)
+        static var micro: Animation? { curve(0.12) }
+        static var short: Animation? { curve(0.20) }
+        static var enter: Animation? { curve(0.28) }
+        static var move: Animation? { curve(0.28) }
+        static var draw: Animation? { curve(0.55) }
+        static var glide: Animation? { reduced ? nil : .smooth(duration: 0.12) }
+
+        private static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+        private static func curve(_ duration: Double) -> Animation? {
+            reduced ? nil : .timingCurve(0.2, 0, 0, 1, duration: duration)
+        }
     }
 }
 

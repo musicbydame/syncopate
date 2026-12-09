@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - Sunset Editorial Dither Wave Palettes
 
-/// Color triad mapped directly to Dame Hub's adaptive Sunset Editorial theme tokens.
+/// Color triad mapped to Syncopate's adaptive Sunset Editorial theme tokens.
 enum DitherWavePalette: Hashable {
     /// Full brand sunset: violet -> coral/magenta -> warm amber
     case sunset
@@ -90,7 +90,7 @@ enum DitherWaveMode {
 // MARK: - Ordered 4x4 Bayer Dither Waves Layer
 
 /// Renders animated 4x4 Bayer ordered dither waves natively on SwiftUI Canvas,
-/// preserving Dame Hub's Light + Dark Sunset Editorial palette with zero external toolchain dependencies.
+/// preserving the Light + Dark Sunset Editorial palette with zero external toolchain dependencies.
 struct DitherWavesOverlay: View {
     var palette: DitherWavePalette = .sunset
     var mode: DitherWaveMode = .perimeter

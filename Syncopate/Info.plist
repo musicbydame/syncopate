@@ -26,9 +26,11 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.musicbydame.syncopate.auto-editor</string>
+			<string>com.syncopate.app.auto-editor</string>
 			<key>CFBundleURLSchemes</key>
-			<array><string>syncopate</string></array>
+			<array>
+				<string>syncopate</string>
+			</array>
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
@@ -36,6 +38,12 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.video</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>© 2026 DAME</string>
+	<string>© 2026 Syncopate</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://raw.githubusercontent.com/musicbydame/syncopate/main/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>9hAsbvmyx4NmzlRtD3lD/PvMaDSiRu6xXqZPaa3jVTQ=</string>
 </dict>
 </plist>

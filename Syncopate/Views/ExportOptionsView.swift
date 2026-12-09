@@ -18,9 +18,11 @@ struct ExportButton: View {
         GlassOrbButton(title: progress.map { "Exporting \(Int($0 * 100))%" } ?? "Export",
                        systemImage: "square.and.arrow.up", primary: true, disabled: disabled || progress != nil) { open = true }
             .keyboardShortcut("e", modifiers: .command)
-            .help("Export options")
+            .help("Export (⌘E)")
             .popover(isPresented: $open, arrowEdge: .bottom) { options }
             .alert("Export failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("Retry") { export() }
+                Button("OK", role: .cancel) {}
             } message: { Text(error ?? "") }
     }
 

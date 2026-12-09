@@ -49,3 +49,35 @@ private func clip(_ track: Int, _ start: Double, _ length: Double) -> TrackClip 
     let p = try JSONDecoder().decode(Project.self, from: Data(old.utf8))
     #expect(p.tracks == 4 && p.landscape && p.captions.isEmpty && p.captionStyle == .rise)
 }
+
+@Test func relinkFollowsTheFirstFileToSameNamedSiblings() {
+    var p = Project()
+    p.insert(TrackClip(path: "/old/a.mov", track: 0, start: 0, sourceIn: 0, length: 1, sourceDuration: 1))
+    p.insert(TrackClip(path: "/old/b.mov", track: 0, start: 1, sourceIn: 0, length: 1, sourceDuration: 1))
+    p.insert(TrackClip(path: "/old/c.mov", track: 0, start: 2, sourceIn: 0, length: 1, sourceDuration: 1))
+    p.insert(TrackClip(path: "/here/d.mov", track: 0, start: 3, sourceIn: 0, length: 1, sourceDuration: 1))
+    let disk: Set = ["/new/a2.mov", "/new/b.mov", "/here/d.mov", "/new/d.mov"]
+    #expect(p.missingPaths(exists: disk.contains) == ["/old/a.mov", "/old/b.mov", "/old/c.mov"])
+    p.relink("/old/a.mov", to: "/new/a2.mov", exists: disk.contains)
+    // a: picked by hand; b: same name found beside it; c: not there, stays missing; d: never missing, untouched.
+    #expect(p.clips.map(\.path) == ["/new/a2.mov", "/new/b.mov", "/old/c.mov", "/here/d.mov"])
+    #expect(p.missingPaths(exists: disk.contains) == ["/old/c.mov"])
+}
+
+@Test func legacyAutosaveMovesInOnceAsUntitled() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: root) }
+    let legacy = root.appendingPathComponent("editor-project.json"), folder = root.appendingPathComponent("Projects")
+    #expect(Project.migrateLegacy(legacy, into: folder) == nil)  // nothing to migrate
+
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    try Data(#"{"tracks":5}"#.utf8).write(to: legacy)
+    let moved = try #require(Project.migrateLegacy(legacy, into: folder))
+    #expect(moved.lastPathComponent == "Untitled.syncopate" && !fm.fileExists(atPath: legacy.path))
+    #expect(try JSONDecoder().decode(Project.self, from: Data(contentsOf: moved)).tracks == 5)
+
+    try Data("{}".utf8).write(to: legacy)  // a named project exists now: leave the old file alone
+    #expect(Project.migrateLegacy(legacy, into: folder) == nil && fm.fileExists(atPath: legacy.path))
+    #expect(Project.freeURL("Untitled", in: folder).lastPathComponent == "Untitled 2.syncopate")
+}

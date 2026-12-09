@@ -3,6 +3,7 @@ import AppKit
 import CoreImage
 import Observation
 import SwiftUI
+import os
 
 /// State and player for the free-edit Editor window: stacked video tracks, no auto-sync.
 /// Every edit is a snapshot of `Project`, so undo is just popping a stack. Sources are only read.
@@ -18,7 +19,7 @@ final class ProjectEditor {
     var zoom = 40.0
     /// Transcription in flight: what it's doing and 0…1.
     private(set) var captionStatus: (label: String, progress: Double)?
-    var captionError: String?
+    var captionError: (any Error)?
     /// True while a caption is being typed, so bare-key shortcuts (Space, Delete…) stay out of the way.
     var typing = false
     /// Copied clips for ⌘C / ⌘V, preserving relative start offsets and tracks.
@@ -33,12 +34,22 @@ final class ProjectEditor {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
 
-    private static let file = URL(fileURLWithPath: Prefs.home + "/Library/Application Support/Syncopate/editor-project.json")
+    /// The open project's file; nil until an untitled project's first edit autosaves it.
+    private(set) var url: URL?
+    /// Clip sources not found on disk, rechecked on open and on every edit that touches clips.
+    private(set) var missing: Set<String> = []
+    private(set) var recents: [URL] = (UserDefaults.standard.stringArray(forKey: ProjectEditor.recentsKey) ?? []).map(URL.init(fileURLWithPath:))
+
+    private static let recentsKey = "editorRecentProjects"
+    static let folder = URL(fileURLWithPath: Prefs.home + "/Movies/Syncopate Projects", isDirectory: true)
+    private static let legacyFile = URL(fileURLWithPath: Prefs.home + "/Library/Application Support/Syncopate/editor-project.json")
 
     init() {
         let startFresh = UserDefaults.standard.object(forKey: Prefs.startFresh) as? Bool ?? true
-        if !startFresh, let data = try? Data(contentsOf: Self.file), let p = try? JSONDecoder().decode(Project.self, from: data) {
-            project = p
+        if let migrated = Project.migrateLegacy(Self.legacyFile, into: Self.folder) {
+            open(migrated)
+        } else if !startFresh, let last = recents.first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+            open(last)
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] t in
             MainActor.assumeIsolated { if t.seconds.isFinite { self?.time = t.seconds } }
@@ -141,11 +152,14 @@ final class ProjectEditor {
 
     private(set) var buildingCut = false
     private(set) var cutStatus: String?
+    /// cutStatus is an error (raws/ missing or without readable videos), not a result.
+    private(set) var cutFailed = false
 
     func buildRoughCut(in workspace: URL) async {
         guard !buildingCut else { return }
         buildingCut = true
         cutStatus = nil
+        cutFailed = true
         defer { buildingCut = false }
         do {
             let files = try FileManager.default.contentsOfDirectory(
@@ -166,7 +180,7 @@ final class ProjectEditor {
                 shots.append(shot)
             }
             guard !shots.isEmpty else {
-                cutStatus = "No readable MOV, MP4 or M4V videos in raws/."
+                cutStatus = "No readable videos in raws/."
                 return
             }
             change { project in
@@ -178,9 +192,11 @@ final class ProjectEditor {
                 }
             }
             selection = Set(shots.map(\.id))
+            cutFailed = false
             cutStatus = "Added \(shots.count) of \(videos.count) shots. Open Editor to review."
         } catch {
-            cutStatus = "Couldn’t read raws/: " + error.localizedDescription
+            Logger.app.error("rough cut ingest failed: \(String(describing: error), privacy: .public)")
+            cutStatus = "Couldn’t read raws/ in this workspace."
         }
     }
 
@@ -439,7 +455,7 @@ final class ProjectEditor {
                     duration: CMTime(seconds: c.length, preferredTimescale: 600)), namePrefix: c.name)
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             } catch {
-                NSLog("Syncopate: clip export failed: %@", String(describing: error))
+                Logger.app.error("clip export failed: \(String(describing: error), privacy: .public)")
             }
         }
     }
@@ -518,7 +534,7 @@ final class ProjectEditor {
         captionError = nil
         var source = project
         if let track { source.clips = source.clips.filter { $0.track == track } }
-        guard !source.clips.isEmpty else { captionError = "Nothing on that track."; return }
+        guard !source.clips.isEmpty else { captionError = Transcriber.Failure.noAudio; return }
         let audio = source
         let d = UserDefaults.standard
         let dictionary = (d.string(forKey: Prefs.dictionary) ?? Prefs.defaultDictionary)
@@ -536,10 +552,11 @@ final class ProjectEditor {
                 guard !Task.isCancelled else { return }
                 let lines = Captions.group(words)
                 change { $0.captions = lines }
-                if lines.isEmpty { captionError = "No speech found. Add lines by hand with +." }
+                if lines.isEmpty { captionError = Transcriber.Failure.noSpeech }
             } catch is CancellationError {
             } catch {
-                if !Task.isCancelled { captionError = error.localizedDescription }
+                Logger.app.error("editor transcription failed: \(String(describing: error), privacy: .public)")
+                if !Task.isCancelled { captionError = error }
             }
         }
     }
@@ -645,11 +662,108 @@ final class ProjectEditor {
     // MARK: Build
 
     private func commit(rebuild: Bool = true) {
-        if let data = try? JSONEncoder().encode(project) {
-            try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: Self.file, options: .atomic)
+        if url == nil {
+            url = Project.freeURL("Untitled", in: Self.folder)
+            noteRecent()
         }
-        if rebuild { scheduleBuild() }
+        if let url, let data = try? JSONEncoder().encode(project) {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
+        if rebuild {
+            missing = project.missingPaths()
+            scheduleBuild()
+        }
+    }
+
+    // MARK: Project files
+
+    var name: String { url?.deletingPathExtension().lastPathComponent ?? "Untitled" }
+
+    /// Swaps in `p` with fresh history; `url` nil = untitled until the first edit.
+    private func load(_ p: Project, at url: URL?) {
+        cancelTranscribe()
+        player.pause()
+        project = p
+        self.url = url
+        undoStack = []
+        redoStack = []
+        lastKey = nil
+        selection = []
+        missing = p.missingPaths()
+        seek(0)
+        scheduleBuild()
+        if url != nil { noteRecent() }
+    }
+
+    func newProject() { load(Project(), at: nil) }
+
+    func open(_ file: URL) {
+        do {
+            load(try JSONDecoder().decode(Project.self, from: Data(contentsOf: file)), at: file)
+        } catch {
+            recents.removeAll { $0 == file }
+            saveRecents()
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    func openPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: Project.fileExtension) ?? .json, .json]
+        panel.directoryURL = Self.folder
+        if panel.runModal() == .OK, let file = panel.url { open(file) }
+    }
+
+    /// Save As writes a copy and switches to it; Rename does the same, then moves the old file to the Trash.
+    func saveAs(rename: Bool = false) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: Project.fileExtension) ?? .json]
+        try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+        panel.directoryURL = url?.deletingLastPathComponent() ?? Self.folder
+        panel.nameFieldStringValue = name
+        if rename { panel.prompt = "Rename" }
+        guard panel.runModal() == .OK, let dest = panel.url, dest != url else { return }
+        do {
+            try JSONEncoder().encode(project).write(to: dest, options: .atomic)
+        } catch {
+            NSAlert(error: error).runModal()
+            return
+        }
+        if rename, let old = url {
+            try? FileManager.default.trashItem(at: old, resultingItemURL: nil)
+            recents.removeAll { $0 == old }
+        }
+        url = dest
+        noteRecent()
+    }
+
+    func clearRecents() {
+        recents = []
+        saveRecents()
+    }
+
+    private func noteRecent() {
+        guard let url else { return }
+        recents = Array(([url] + recents.filter { $0 != url }).prefix(10))
+        saveRecents()
+    }
+
+    private func saveRecents() { UserDefaults.standard.set(recents.map(\.path), forKey: Self.recentsKey) }
+
+    // MARK: Relink
+
+    /// Picks a new file for `path` (the first missing one by default); others with the same filename in that folder follow.
+    func relink(_ path: String? = nil) {
+        guard let old = path ?? missing.sorted().first else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .audio]
+        panel.title = "Relink “\(URL(fileURLWithPath: old).lastPathComponent)”"
+        panel.prompt = "Relink"
+        panel.directoryURL = URL(fileURLWithPath: old).deletingLastPathComponent()
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        // shortcut: keeps the clip's trims and aspect as-is, assumes the found file is the same media; re-probe like replaceClip if users relink to different cuts.
+        change { $0.relink(old, to: file.path) }
     }
 
     /// Debounced so slider drags don't rebuild the composition on every tick.
@@ -661,7 +775,7 @@ final class ProjectEditor {
             guard !Task.isCancelled else { return }
             let result: Built?
             do { result = project.clips.isEmpty ? nil : try await Self.build(project) } catch {
-                NSLog("Syncopate: editor composition failed: %@", String(describing: error))
+                Logger.app.error("editor composition failed: \(String(describing: error), privacy: .public)")
                 return
             }
             guard !Task.isCancelled else { return }

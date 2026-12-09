@@ -2,6 +2,16 @@ import Foundation
 
 /// UserDefaults keys + defaults shared by `@AppStorage` in the main window and Settings (⌘,).
 enum Prefs {
+    /// One-time copy of settings saved under the pre-2.2 bundle ID, so the rename doesn't reset them.
+    static func importLegacyDefaults() {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: "legacyDefaultsImported") else { return }
+        for (k, v) in d.persistentDomain(forName: "com.musicbydame.syncopate") ?? [:] where d.object(forKey: k) == nil {
+            d.set(v, forKey: k)
+        }
+        d.set(true, forKey: "legacyDefaultsImported")
+    }
+
     // Folders & Ingest
     static let watchFolder = "watchFolder"
     static let mastersFolder = "mastersFolder"
@@ -43,8 +53,8 @@ enum Prefs {
     static let defaultWatchFolder = home + "/Movies/Syncopate Drop"
     static let defaultMastersFolder = home + "/Music/Bounces"
     static let defaultProxyCache = home + "/Library/Caches/Syncopate"
-    static let defaultSnapshotPath = home + "/Library/Application Support/DameHub/snapshot.json"
+    static let defaultSnapshotPath = ""
     /// NCC of phone-mic scratch vs master; unrelated audio scores < 0.05. Calibrate on real club/studio clips.
     static let defaultSyncConfidence = 0.2
-    static let defaultDictionary = "Ableton, CDJ, Serum, 808, Dame"
+    static let defaultDictionary = "Ableton, CDJ, Serum, 808"
 }

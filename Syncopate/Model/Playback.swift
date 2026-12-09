@@ -3,6 +3,7 @@ import AppKit
 import CoreImage
 import Observation
 import SwiftUI
+import os
 
 /// One player shared by the preview, Phone Check, transport and timeline.
 /// Plays a non-destructive composition: source video + master at the synced offset + camera mic (raw and 250 Hz HPF).
@@ -74,7 +75,7 @@ final class Playback {
         if !sameClip { monitor = .master; looping = false }
         let comp: (AVComposition, (master: CMPersistentTrackID?, hpf: CMPersistentTrackID?, camera: CMPersistentTrackID?))
         do { comp = try await Self.buildComposition(clip) } catch {
-            NSLog("Syncopate: composition for %@ failed: %@", clip.url.lastPathComponent, String(describing: error))
+            Logger.app.error("composition for \(clip.url.lastPathComponent, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             return
         }
         guard self.clip?.id == clip.id else { return }  // superseded by a newer selection
@@ -300,9 +301,9 @@ final class Playback {
     }
 
     func toggleMonitor() {
-        guard tracks.master != nil else { return flash("No master linked") }
+        guard tracks.master != nil else { return flash("No audio file linked") }
         monitor = monitor == .master ? .camera : .master
-        flash(monitor == .camera ? "Camera audio" : "Synced master")
+        flash(monitor == .camera ? "Camera audio" : "Synced audio file")
         applyMix()
     }
 

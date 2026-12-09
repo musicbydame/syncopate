@@ -13,7 +13,7 @@ struct TimelineView: View {
     @State private var editingCaption: CaptionLine.ID?
     private let headerWidth: CGFloat = 132
     private let rulerHeight: CGFloat = 44
-    private let lanes: [(id: String, name: String)] = [("V1", "Video"), ("A1", "Master"), ("T1", "Captions"), ("FX", "Effects")]
+    private let lanes: [(id: String, name: String)] = [("V1", "Video"), ("A1", "Audio"), ("T1", "Captions"), ("FX", "Effects")]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -28,7 +28,7 @@ struct TimelineView: View {
                             Button { addCaption(clip) } label: { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)) }
                                 .buttonStyle(.plain).foregroundStyle(Theme.accent)
                                 .padding(.trailing, 10)
-                                .help("Add a caption section at the playhead")
+                                .iconLabel("Add caption")
                         }
                     }
                     .padding(.leading, 16)
@@ -44,7 +44,7 @@ struct TimelineView: View {
                 let duration = clip?.duration ?? 0
                 let x = { (t: Double) in duration > 0 ? CGFloat(t / duration) * width : 0 }
                 VStack(spacing: 0) {
-                    Ruler(duration: duration).frame(height: rulerHeight)
+                    Ruler(duration: duration).frame(height: rulerHeight).accessibilityHidden(true)
                     lane { videoLane(width: width, x: x) }
                     lane { MasterLane(clip: clip, x: x) }
                     lane {
@@ -82,6 +82,7 @@ struct TimelineView: View {
                         Playhead()
                             .offset(x: x(min(playback.time, duration)) - 6)
                             .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
                 }
                 .contentShape(Rectangle())
@@ -157,6 +158,8 @@ struct TimelineView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .padding(.vertical, 6)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(clip.name), \(Timecode.short(clip.edit.trimIn))–\(Timecode.short(clip.trimOut))")
                 .dropDestination(for: String.self) { items, loc in
                     guard duration > 0, let raw = items.first, let fx = FX.fromDragPayload(raw) else { return false }
                     let at = Double(min(max(loc.x / max(width, 1), 0), 1)) * duration
@@ -189,10 +192,10 @@ struct TimelineView: View {
                     Button("Paste Edits") { queue.pasteAttributes(to: clip.id) }
                         .disabled(queue.copiedAttributes == nil)
                     Divider()
-                    Button("Link Master Audio…") { queue.pickMaster(for: clip.id) }
+                    Button("Link Audio File…") { queue.pickMaster(for: clip.id) }
                     Button("Re-Sync Audio") { queue.resync(clip.id) }
                     if clip.isLinked {
-                        Button("Unlink Master") { queue.unlinkMaster(clip.id) }
+                        Button("Unlink Audio File") { queue.unlinkMaster(clip.id) }
                     }
                     Divider()
                     Button("Reset All Edits") { queue.resetEdit(clip.id) }
@@ -278,6 +281,11 @@ private struct CaptionBlock: View {
             Button("Delete Caption", role: .destructive) { queue.updateEdit(clip.id) { $0.captions.removeAll { $0.id == line.id } } }
         }
         .help(line.text)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Caption: \(line.text), \(Timecode.short(line.start))–\(Timecode.short(line.end))")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { playback.seek(line.start) }
+        .accessibilityAction(named: "Edit Text") { editing = line.id }
     }
 
     private func edge(_ part: Part) -> some View {
@@ -367,7 +375,11 @@ private struct SyncFXBlock: View {
                 queue.updateEdit(clip.id) { $0.fxClips.removeAll { $0.id == item.id } }
             }
         }
-        .help("\(item.fx.title) (\(Timecode.short(item.start))–\(Timecode.short(item.end))) — drag edges to resize")
+        .help("\(item.fx.title) (\(Timecode.short(item.start))–\(Timecode.short(item.end)))")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(item.fx.title) effect, \(Timecode.short(item.start))–\(Timecode.short(item.end))")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { playback.seek(item.start) }
     }
 
     private func edge(_ part: Part) -> some View {
@@ -472,10 +484,13 @@ private struct MasterLane: View {
                              at: CGPoint(x: dx + 5, y: size.height - 9), anchor: .leading)
                 }
             }
+            .accessibilityHidden(true)
             if let clip {
                 LockBadge(clip: clip, free: free, position: (clip.analysis?.offset ?? 0) + shift).padding(6)
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Track audio")
         .contentShape(Rectangle())
         .onHover { inside in if free { inside ? NSCursor.openHand.push() : NSCursor.pop() } }
         .highPriorityGesture(DragGesture(minimumDistance: 2)
@@ -518,6 +533,8 @@ private struct LockBadge: View {
         .padding(.horizontal, 8).frame(height: 22)
         .background(RoundedRectangle(cornerRadius: 4).fill(Theme.surface2.opacity(0.9)))
         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(free ? Theme.accent.opacity(0.35) : linked ? Theme.mint.opacity(0.35) : Theme.line, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .help(free ? "Free position" : linked ? "Sync offset" : "Unlinked")
         .onChange(of: clip.analysis?.offset, initial: true) { _, offset in
             guard let offset, linked else { return }
             shown = abs(offset) * 1000

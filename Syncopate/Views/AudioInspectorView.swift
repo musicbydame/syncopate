@@ -8,6 +8,8 @@ struct AudioInspectorView: View {
     @Environment(Playback.self) private var playback
     @AppStorage(Prefs.clubBlend) private var clubBlend = 0.15
     @AppStorage(Prefs.autoSync) private var autoSync = true
+    @AppStorage(Prefs.syncConfidence) private var syncConfidence = Prefs.defaultSyncConfidence
+    @AppStorage(Prefs.mastersFolder) private var mastersFolder = Prefs.defaultMastersFolder
     var clip: Clip
     @State private var dropTargeted = false
 
@@ -31,6 +33,7 @@ struct AudioInspectorView: View {
             label("Sync")
             Spacer()
             GlassSegmentBar(options: [(true, "Auto sync"), (false, "Free edit")], selection: $autoSync)
+                .accessibilityLabel("Sync")
         }
         .onChange(of: autoSync) { _, auto in
             // Back to Auto: re-align this clip, dropping the hand placement.
@@ -43,9 +46,9 @@ struct AudioInspectorView: View {
     private var masterCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: "waveform").foregroundStyle(clip.isLinked ? Theme.music : Theme.muted)
+                Image(systemName: "waveform").foregroundStyle(clip.isLinked ? Theme.music : Theme.muted).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(a?.masterPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "No master linked")
+                    Text(a?.masterPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "No audio file linked")
                         .font(Theme.Fonts.medium(13.5)).foregroundStyle(Theme.slate)
                         .lineLimit(1).truncationMode(.middle)
                     if !subline.isEmpty {
@@ -56,9 +59,10 @@ struct AudioInspectorView: View {
                 GlassChip(chipText, tone: clip.isLinked ? .mint : (clip.status == .processing ? .amber : .neutral))
                     .contentTransition(.opacity)
             }
+            syncError
             HStack {
                 Spacer()
-                MiniPillButton(title: clip.isLinked ? "Swap…" : "Link master…") { pickMaster() }
+                MiniPillButton(title: clip.isLinked ? "Swap…" : "Choose audio file…") { queue.pickMaster(for: clip.id) }
             }
         }
         .padding(12)
@@ -88,11 +92,16 @@ struct AudioInspectorView: View {
         return clip.status == .processing ? "Syncing" : "Unlinked"
     }
 
-    private func pickMaster() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.audio]
-        panel.directoryURL = URL(fileURLWithPath: UserDefaults.standard.string(forKey: Prefs.mastersFolder) ?? Prefs.defaultMastersFolder)
-        if panel.runModal() == .OK, let url = panel.url { queue.link(master: url, to: clip.id) }
+    @ViewBuilder private var syncError: some View {
+        if let path = a?.masterPath, !FileManager.default.fileExists(atPath: path) {
+            ErrorFix("Audio file missing.", fix: "Choose audio file…") { queue.pickMaster(for: clip.id) }
+        } else if clip.isLinked, autoSync, let c = a?.confidence, c < syncConfidence {
+            ErrorFix("Weak match.", fix: "Free edit") { autoSync = false }
+        } else if !clip.isLinked, autoSync, clip.status != .processing, !FileManager.default.fileExists(atPath: mastersFolder) {
+            ErrorFix("Audio files folder missing.", fix: "Choose folder…") {
+                if let p = NSOpenPanel.folder(at: Prefs.home) { mastersFolder = p; queue.resync(clip.id) }
+            }
+        }
     }
 
     // MARK: Fine-tune
@@ -114,11 +123,13 @@ struct AudioInspectorView: View {
             }
             TransientView(camera: a?.transientCamera ?? [], master: a?.transientMaster ?? [], nudge: clip.edit.nudge)
                 .frame(height: 54)
+                .accessibilityHidden(true)  // visual twin of the Offset value above
         }
     }
 
     private func nudge(_ title: String, _ delta: Double) -> some View {
         MiniPillButton(title: title) { setNudge(clip.edit.nudge + delta) }
+            .iconLabel("Nudge \(delta < 0 ? "back" : "forward") 1 \(title.hasSuffix("ms") ? "ms" : "frame")")
     }
 
     private func setNudge(_ v: Double) {
@@ -135,12 +146,14 @@ struct AudioInspectorView: View {
                 GlassSegmentBar(options: [(0.0, "Studio"), (clubBlend, "Club")], selection: Binding(
                     get: { clip.edit.blend },
                     set: { v in queue.updateEdit(clip.id) { $0.blend = v } }))
+                    .accessibilityLabel("Camera mic")
             }
             HStack(spacing: 10) {
                 Slider(value: Binding(get: { clip.edit.blend }, set: { v in queue.updateEdit(clip.id, persist: false) { $0.blend = v } }),
                        in: 0...0.5) { editing in if !editing { queue.updateEdit(clip.id) { _ in } } }
                     .tint(Theme.accent)
                     .disabled(!clip.isLinked)
+                    .accessibilityLabel("Camera mic blend")
                 Text("\(Int((clip.edit.blend * 100).rounded()))%")
                     .font(Theme.Fonts.mono(12.5)).foregroundStyle(Theme.muted).frame(width: 36, alignment: .trailing)
             }
@@ -160,12 +173,14 @@ struct AudioInspectorView: View {
                 Spacer()
                 GlassSegmentBar(options: [("-14", "−14 LUFS"), ("-12", "−12"), ("raw", "Raw")], selection: Binding(
                     get: { clip.edit.loudness }, set: { v in queue.updateEdit(clip.id) { $0.loudness = v } }))
+                    .accessibilityLabel("Loudness")
             }
             HStack {
                 label("Ceiling")
                 Spacer()
                 GlassSegmentBar(options: [(-1.0, "−1.0 dBTP"), (-1.5, "−1.5")], selection: Binding(
                     get: { clip.edit.truePeak }, set: { v in queue.updateEdit(clip.id) { $0.truePeak = v } }))
+                    .accessibilityLabel("Ceiling")
             }
             HStack(spacing: 8) {
                 if let lufs = a?.lufs, let tp = a?.truePeak {

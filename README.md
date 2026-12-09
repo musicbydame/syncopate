@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>A native macOS reel editor built for music producers and DJs.</b><br>
-  Drop a phone clip in a folder, line it up with the real master, and get a 9:16 reel out with captions and a hook.
+  Drop a phone clip in a folder, line it up with the real track audio, and get a 9:16 reel out with captions and a hook.
 </p>
 
 <p align="center">
@@ -17,10 +17,10 @@
 
 Producers film constantly: a synth patch at 2 a.m., a crowd going off at the drop, a rooftop b2b at sunset. Those clips almost always have bad audio. The phone mic clips, the room booms, and the actual track is sitting in a bounce folder as a clean WAV.
 
-General-purpose editors make you do the boring part by hand every time: import, scrub for the drop, slide the master until it lines up, normalize, crop to 9:16, type captions, think of a hook. Syncopate is built around that one loop and nothing else:
+General-purpose editors make you do the boring part by hand every time: import, scrub for the drop, slide the track audio until it lines up, normalize, crop to 9:16, type captions, think of a hook. Syncopate is built around that one loop and nothing else:
 
 1. **Drop.** Save or AirDrop a clip into the watched folder. It shows up in the queue on its own.
-2. **Sync.** Syncopate finds where the clip sits in your master and swaps in the clean audio, blending in a bit of room or camera mic so it still feels live.
+2. **Sync.** Syncopate finds where the clip sits in your audio file and swaps in the clean audio, blending in a bit of room or camera mic so it still feels live.
 3. **Polish.** Word-level captions are transcribed on your Mac, FX are opt-in, and hook suggestions are written in your own voice.
 4. **Export.** A loudness-matched 9:16 reel that's ready for Reels or TikTok.
 
@@ -39,7 +39,7 @@ For Syncopate’s built-in rough cuts, create a project folder with `raws/` and 
 ```sh
 workspace="$HOME/Movies/Syncopate Cine3"
 mkdir -p "$workspace/raws" "$workspace/output"
-defaults write com.musicbydame.syncopate cineWorkspace -string "$workspace"
+defaults write com.syncopate.app cineWorkspace -string "$workspace"
 ```
 
 You can also select the project folder in **Settings → Auto Editor → Cine3 workspace**. Choose the parent containing `raws/`. If Syncopate was open during command-line setup, reopen it to reload the preference.
@@ -50,7 +50,7 @@ For the full Cine3 workstation, open Terminal **in the workspace folder** and ru
 
 Place source videos directly inside `raws/`, open Syncopate, and select **Auto Editor → Build Rough Cut**. Syncopate appends centered excerpts from MOV, MP4 and M4V files directly in `raws/` to the Editor timeline as a single undoable edit. Each excerpt lasts up to three seconds. Review and export the result in **Editor**.
 
-Enable **Allow agent CLI connection** in the same settings tab to let agents request that action with `open -b com.musicbydame.syncopate syncopate://auto-editor/rough-cut`. The command dispatches a request to the registered macOS app. The Auto Editor page shows the result. Auto Editor and its settings automatically detect installed agent CLIs. Enter instructions and send them directly from the app. Each request runs in the selected workspace and displays its response inline. Claude profiles are detected in sibling `.claude-*` or `.claude_*` configuration folders and in `~/.claude/profiles/`. Use **Add Claude profile** for a nonstandard location. **Add CLI** supports other executables that accept a prompt argument. Turning off the connection stops the active agent process and disables incoming requests. While enabled, other apps can also request cuts for the selected workspace.
+Enable **Allow agent CLI connection** in the same settings tab to let agents request that action with `open -b com.syncopate.app syncopate://auto-editor/rough-cut`. The command dispatches a request to the registered macOS app. The Auto Editor page shows the result. Auto Editor and its settings automatically detect installed agent CLIs. Enter instructions and send them directly from the app. Each request runs in the selected workspace and displays its response inline. Claude profiles are detected in sibling `.claude-*` or `.claude_*` configuration folders and in `~/.claude/profiles/`. Use **Add Claude profile** for a nonstandard location. **Add CLI** supports other executables that accept a prompt argument. Turning off the connection stops the active agent process and disables incoming requests. While enabled, other apps can also request cuts for the selected workspace.
 
 ### Bring Cine3 renders into Syncopate
 
@@ -65,11 +65,11 @@ In **Settings → Folders & Ingest → Cine3 renders → Connect Workspace**, ch
 - **Read-only sources.** Thumbnails and caches go to `~/Library/Caches/Syncopate`, keyed by path and modification time. Nothing is ever written next to your footage.
 - **Metadata at a glance.** Each tile shows duration and a status pill (`Processing → Synced → Ready → Exported`). The inspector reads out SMPTE timecode, aspect ratio, resolution class and frame rate, for example `9:16 | 4K | 24 fps`.
 
-### Audio locks to the master on its own
+### Audio locks to your audio file on its own
 
-- **Auto-match.** On ingest, the clip's camera audio is compared against the most likely files in your Masters/Bounces folder (filename overlap first, then most recent). The best one above the confidence threshold gets linked. You can also drag a WAV, AIFF or M4A onto the inspector to link or swap it.
+- **Auto-match.** On ingest, the clip's camera audio is compared against the most likely files in your Audio files folder (filename overlap first, then most recent). The best one above the confidence threshold gets linked. You can also drag a WAV, AIFF or M4A onto the inspector to link or swap it.
 - **Sub-millisecond offset.** A whitened FFT cross-correlation (GCC-PHAT-β via `vDSP`) at 8 kHz finds the rough position, then a 48 kHz search with parabolic interpolation refines it. In tests it recovers known offsets within 0.03 ms between a 44.1 kHz master and a 48 kHz phone clip.
-- **Non-destructive mix.** Playback is an `AVMutableComposition`: the source video, the master placed at the detected offset (no drift), and the camera mic, raw and 250 Hz high-passed. Studio mode is 0% camera mic; Club mode blends in 15% of the high-passed room sound. 10 ms ramps at trim points and on every A/B switch prevent clicks.
+- **Non-destructive mix.** Playback is an `AVMutableComposition`: the source video, the audio file placed at the detected offset (no drift), and the camera mic, raw and 250 Hz high-passed. Studio mode is 0% camera mic; Club mode blends in 15% of the high-passed room sound. 10 ms ramps at trim points and on every A/B switch prevent clicks.
 - **Fine-tune.** ±1 ms and ±1 frame nudges, with a zoomed ±10 ms view of the strongest transient so you can see the two waveforms line up.
 - **Loudness.** Integrated LUFS (BS.1770 gating) and 4× oversampled true peak are measured on the synced section, with −14 / −12 LUFS / Raw targets and a −1.0 / −1.5 dBTP ceiling.
 
@@ -77,7 +77,7 @@ In **Settings → Folders & Ingest → Cine3 renders → Connect Workspace**, ch
 
 - **BPM and beats.** Spectral-flux onsets and a comb-filter tempo search between 85 and 175 BPM (it prefers double time when half time scores about the same).
 - **Drop.** The beat where low-end energy over the next 16 beats rises most against the previous 16.
-- Both are drawn on the master lane with the waveform. Scrubbing snaps to beats and the drop with a trackpad haptic tick.
+- Both are drawn on the audio lane with the waveform. Scrubbing snaps to beats and the drop with a trackpad haptic tick.
 - Analysis is cached as JSON per clip, so reopening a clip is instant.
 
 ### Preview and shortcuts
@@ -90,7 +90,7 @@ In **Settings → Folders & Ingest → Cine3 renders → Connect Workspace**, ch
 | `Space` | Play / pause |
 | `L` | Loop the 0–3 s hook (gapless) |
 | `B` | Jump to the drop |
-| `M` | A/B the camera audio against the synced master |
+| `M` | A/B the camera audio against the synced audio file |
 | `F` | FX bypass in the preview (export keeps FX) |
 | `←` / `→` | Step one frame |
 | `⇧←` / `⇧→` | Step one beat |
@@ -102,7 +102,7 @@ In **Settings → Folders & Ingest → Cine3 renders → Connect Workspace**, ch
 - **Top bar.** Breadcrumb of folder and clip, a collapsible queue (`⌘0`), and the Export button.
 - **Stage.** A 9:16 preview with a transport bar and frame-accurate seeking. One `AVPlayer` drives the preview, timecode and playhead.
 - **Inspector.** Three tabs: **Audio**, **Captions** and **FX** (zoom punch, flash, shake, RGB split, mirror beats on the beat grid; color on the drop; VHS grain). Hook returns as a tab when it ships.
-- **Timeline.** Full width, with three lanes: **V1 Video** (filmstrip with drag-to-trim handles), **A1 Master** (waveform, beat grid, drop, sync lock badge) and **T1 Captions** (each caption is a section: **+** adds one at the playhead, drag to move, drag an edge to retime, double-click to edit the text, right-click to delete). The ruler's tick spacing adapts to clip length.
+- **Timeline.** Full width, with three lanes: **V1 Video** (filmstrip with drag-to-trim handles), **A1 Audio** (waveform, beat grid, drop, sync lock badge) and **T1 Captions** (each caption is a section: **+** adds one at the playhead, drag to move, drag an edge to retime, double-click to edit the text, right-click to delete). The ruler's tick spacing adapts to clip length.
 
 ### Multi-track Editor window
 
@@ -127,10 +127,10 @@ Export (`⌘E`) in either window opens a small sheet: resolution (720p, 1080p, 1
 
 | Tab | What it controls |
 |---|---|
-| **Folders & Ingest** | Watched drop folder, masters/bounces folder, cache location, auto-process |
+| **Folders & Ingest** | Watched drop folder, audio files folder, cache location, auto-process |
 | **Audio & Sync** | Sync confidence threshold, studio camera-mic blend, live DJ room blend (250 Hz high-pass), loudness target (−14 / −12 LUFS or raw), true-peak ceiling |
 | **Captions** | Whisper model (base / small / medium), default caption preset, producer dictionary (`Ableton, CDJ, Serum, 808…`) so the gear names come out right |
-| **Appearance** | Light, dark or system, safe-zone overlay, snap haptics |
+| **Appearance** | Light, dark or system, safe-zone overlay, snap haptics, Copy diagnostics for bug reports |
 
 ## Design
 
@@ -152,10 +152,15 @@ Syncopate uses a "sunset editorial" look: deep obsidian and lavender surfaces, v
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | App shell, theme, Drop Queue, preview, timeline, Settings | ✅ Done |
-| 2 | Audio sync to master (cross-correlation), beat grid + drop, 9:16 preview with safe zones, producer shortcuts | ✅ Done |
+| 2 | Audio sync to the audio file (cross-correlation), beat grid + drop, 9:16 preview with safe zones, producer shortcuts | ✅ Done |
 | 3 | Export: 1080×1920 MP4 with center-crop, burned-in captions and the synced mix (`⌘E`, to `~/Movies/Syncopate Exports`) | ✅ Done. Metal FX and loudness boost (gain above 0 dB + limiter) are next |
 | 4 | On-device word-level captions via whisper (stem-aware), transcript editor, hand-added lines, 12 caption styles | ✅ Done, burned in on export |
 | 5 | Hook suggestions via `claude -p`, using keyframes, BPM, drop timing and your voice rules | Planned |
+| 6 | Public release: Space Grotesk, Sparkle updates, named projects + relink, accessibility, presets, fix-it errors | In progress. Next ideas: [docs/ROADMAP.md](docs/ROADMAP.md) |
+
+## Download
+
+Get the latest ZIP from [Releases](https://github.com/musicbydame/syncopate/releases/latest) (Apple silicon, macOS 15+). It's ad hoc signed and not notarized, so right-click → Open the first time. Later updates arrive in-app via **Syncopate → Check for Updates…**.
 
 ## Build it
 
@@ -171,9 +176,15 @@ xcodebuild -scheme Syncopate test   # sync accuracy + beat/drop unit tests
 
 The Xcode project is generated from `project.yml` and isn't checked in.
 
-**Fonts:** the screenshots use Apfel Grotezk, which isn't included in this repo. Without it the app falls back to the system font and everything still works. To match the screenshots, put `ApfelGrotezk-Regular.ttf` and `ApfelGrotezk-Mittel.ttf` in `Syncopate/Resources/Fonts/` before running `xcodegen generate`.
+**Fonts:** the UI uses [Space Grotesk](https://github.com/floriankarsten/space-grotesk) Regular and Medium, bundled from `Syncopate/Resources/Fonts/` under the SIL Open Font License (`OFL.txt` in the same folder).
 
 The app isn't sandboxed on purpose: it watches and reads folders you choose anywhere on disk.
+
+Updates are delivered with Sparkle; see [docs/RELEASING.md](docs/RELEASING.md).
+
+## License and privacy
+
+Syncopate is [MIT licensed](LICENSE). Everything runs on your Mac; [PRIVACY.md](PRIVACY.md) lists the few times it touches the network.
 
 ## Project layout
 

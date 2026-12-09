@@ -1,14 +1,18 @@
 name: Syncopate
 options:
-  bundleIdPrefix: com.musicbydame
+  bundleIdPrefix: com.syncopate
   deploymentTarget:
     macOS: "15.0"
   createIntermediateGroups: true
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: 2.6.0
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "2.1"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "2.2"
+    CURRENT_PROJECT_VERSION: "4"
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     DEVELOPMENT_TEAM: ""
@@ -25,7 +29,9 @@ targets:
       - path: Syncopate/Resources/Fonts
         type: folder
         buildPhase: resources
-        # Apfel Grotezk .ttf files are not in the repo; add them here to bundle them, else SwiftUI falls back to SF.
+        # Space Grotesk (SIL OFL, see OFL.txt); registered at launch via ATSApplicationFontsPath.
+    dependencies:
+      - package: Sparkle
     info:
       path: Syncopate/Info.plist
       properties:
@@ -33,16 +39,19 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Syncopate
         CFBundleURLTypes:
-          - CFBundleURLName: com.musicbydame.syncopate.auto-editor
+          - CFBundleURLName: com.syncopate.app.auto-editor
             CFBundleURLSchemes: [syncopate]
         CFBundleName: Syncopate
         LSApplicationCategoryType: public.app-category.video
         ATSApplicationFontsPath: Fonts
         CFBundleIconFile: Syncopate
-        NSHumanReadableCopyright: © 2026 DAME
+        NSHumanReadableCopyright: © 2026 Syncopate
+        SUFeedURL: https://raw.githubusercontent.com/musicbydame/syncopate/main/appcast.xml
+        SUEnableAutomaticChecks: true
+        SUPublicEDKey: 9hAsbvmyx4NmzlRtD3lD/PvMaDSiRu6xXqZPaa3jVTQ=
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.musicbydame.syncopate
+        PRODUCT_BUNDLE_IDENTIFIER: com.syncopate.app
         PRODUCT_NAME: Syncopate
         # unsandboxed: watches and reads user-chosen folders anywhere on disk
         ENABLE_APP_SANDBOX: NO
@@ -61,7 +70,8 @@ targets:
       - Syncopate/Model/Captions.swift
       - Syncopate/Model/FX.swift
       - Syncopate/Model/Project.swift
+      - Syncopate/Model/Preset.swift
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.musicbydame.syncopate.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.syncopate.app.tests
         GENERATE_INFOPLIST_FILE: YES

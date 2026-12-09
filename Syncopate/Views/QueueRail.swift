@@ -3,6 +3,7 @@ import SwiftUI
 /// Left zone: the Drop Queue as a 2-column media grid with status pills.
 struct QueueRail: View {
     @Environment(DropQueue.self) private var queue
+    @AppStorage(Prefs.watchFolder) private var watchFolder = Prefs.defaultWatchFolder
     var openInEditor: (Clip) -> Void = { _ in }
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
@@ -15,20 +16,20 @@ struct QueueRail: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.muted)
                 .keyboardShortcut("o", modifiers: .command)
-                .help("Add videos. Pick the track's audio file too to sync to it.")
+                .iconLabel("Add videos or audio file", key: "⌘O")
                 Button { queue.revealDropFolder() } label: {
                     Image(systemName: "folder").font(.system(size: 13, weight: .medium))
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.muted)
-                .help("Show Drop Folder in Finder")
+                .iconLabel("Reveal Drop Folder")
             }
             .padding(.horizontal, 16)
             .frame(height: 50)
             Divider().overlay(Theme.line)
 
             HStack(spacing: 6) {
-                Image(systemName: "folder").font(.system(size: 11))
+                Image(systemName: "folder").font(.system(size: 11)).accessibilityHidden(true)
                 Text(queue.folder?.lastPathComponent ?? "—")
                 Text("\(queue.clips.count) items").foregroundStyle(Theme.faint).monospacedDigit()
             }
@@ -43,8 +44,10 @@ struct QueueRail: View {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(queue.clips) { clip in
-                            MediaTile(clip: clip, selected: queue.selection == clip.id)
-                                .onTapGesture { withAnimation(Theme.Motion.short) { queue.selection = clip.id } }
+                            Button { withAnimation(Theme.Motion.short) { queue.selection = clip.id } } label: {
+                                MediaTile(clip: clip, selected: queue.selection == clip.id)
+                            }
+                            .buttonStyle(.plain)
                                 .contextMenu {
                                     Button("Open in Editor") { openInEditor(clip) }
                                     Divider()
@@ -55,10 +58,10 @@ struct QueueRail: View {
                                         .disabled(queue.copiedAttributes == nil)
                                     Divider()
                                     Button("Auto-Transcribe Captions") { queue.autoTranscribe(clip.id) }
-                                    Button("Link Master Audio…") { queue.pickMaster(for: clip.id) }
+                                    Button("Link Audio File…") { queue.pickMaster(for: clip.id) }
                                     Button("Re-Sync Audio") { queue.resync(clip.id) }
                                     if clip.isLinked {
-                                        Button("Unlink Master") { queue.unlinkMaster(clip.id) }
+                                        Button("Unlink Audio File") { queue.unlinkMaster(clip.id) }
                                     }
                                     if clip.analysis?.grid?.drop != nil {
                                         Button("Snap Trim In to 4 Bars Before Drop") { queue.snapTrimBeforeDrop(clip.id) }
@@ -82,6 +85,12 @@ struct QueueRail: View {
 
     private var empty: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // watch() creates the folder, so missing means it couldn't (unmounted drive, no permission).
+            if let folder = queue.folder, !FileManager.default.fileExists(atPath: folder.path) {
+                ErrorFix("Drop folder missing.", fix: "Choose folder…") {
+                    if let p = NSOpenPanel.folder(at: Prefs.home) { watchFolder = p }
+                }
+            }
             GlassOrbButton(title: "Add Video…", systemImage: "plus") { queue.pickFiles() }
         }
         .padding(16)
@@ -139,6 +148,9 @@ private struct MediaTile: View {
         }
         .contentShape(Rectangle())
         .onHover { h in if !ScrollActivity.isScrolling || !h { hovering = h } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(clip.url.lastPathComponent), \(Timecode.short(clip.duration)), \(clip.status.rawValue)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

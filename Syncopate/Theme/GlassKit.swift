@@ -493,6 +493,11 @@ struct GlassRowHoverModifier: ViewModifier {
 }
 
 extension View {
+    /// VoiceOver name and hover tooltip for an icon-only control; the tooltip shows the shortcut when there is one.
+    func iconLabel(_ name: String, key: String? = nil) -> some View {
+        accessibilityLabel(name).help(key.map { "\(name) (\($0))" } ?? name)
+    }
+
     /// Adds cursor-tracked radial surface + rim spotlight lighting.
     func glassHoverLight(
         accent: GlassAccent = .violet,
@@ -668,6 +673,39 @@ struct GlassChip: View {
         .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(fg.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(fg.opacity(0.24), lineWidth: 1))
         .fixedSize()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A short error with the one action that fixes it, shared by every inline error.
+struct ErrorFix: View {
+    var message: String
+    var fix: String?
+    var action: () -> Void = {}
+
+    init(_ message: String, fix: String? = nil, action: @escaping () -> Void = {}) {
+        self.message = message; self.fix = fix; self.action = action
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(message).font(Theme.Fonts.body(12)).foregroundStyle(Theme.red)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            Spacer(minLength: 4)
+            if let fix { MiniPillButton(title: fix, action: action) }
+        }
+    }
+}
+
+extension NSOpenPanel {
+    /// Folder picker for settings rows and "Choose folder…" fixes; nil when cancelled.
+    @MainActor static func folder(at path: String) -> String? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = URL(fileURLWithPath: path)
+        return panel.runModal() == .OK ? panel.url?.path : nil
     }
 }
 
@@ -766,6 +804,7 @@ struct MiniPillButton: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .accessibilityAddTraits(active ? .isSelected : [])
         .onHover { h in
             guard !ScrollActivity.isScrolling else { return }
             hovering = h
@@ -800,6 +839,8 @@ struct GlassSwitch: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(isOn ? "On" : "Off")
         .onHover { hovering = $0 }
     }
 }
@@ -842,6 +883,7 @@ struct GlassSegmentBar<T: Hashable>: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isOn ? .isSelected : [])
                 .onHover { h in
                     guard !ScrollActivity.isScrolling else { return }
                     if h { hoveredTab = val } else if hoveredTab == val { hoveredTab = nil }
@@ -851,6 +893,7 @@ struct GlassSegmentBar<T: Hashable>: View {
         .background(Theme.surface.opacity(0.65))
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+        .accessibilityElement(children: .contain)  // callers name the group with .accessibilityLabel
     }
 
     private static func split(_ label: String) -> (name: String, count: String?) {
@@ -912,6 +955,9 @@ struct GlassBar: View {
         .frame(height: max(height, 6))
         .animation(nil, value: colorScheme)
         .allowsHitTesting(false)
+        .accessibilityElement()
+        .accessibilityLabel("Progress")
+        .accessibilityValue("\(Int((clamped * 100).rounded())) percent")
     }
 }
 
@@ -943,6 +989,7 @@ struct EditorialTabBar<T: Hashable>: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isOn ? .isSelected : [])
                 .onHover { h in
                     if h { hovered = val } else if hovered == val { hovered = nil }
                 }
@@ -952,6 +999,7 @@ struct EditorialTabBar<T: Hashable>: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(Theme.line2).frame(height: 1)
         }
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -1098,7 +1146,9 @@ struct GlassField: View {
                 .font(Theme.Fonts.body(12.5))
                 .foregroundStyle(hovering || focused ? Theme.slate : Theme.muted)
                 .lineLimit(1)
+                .accessibilityHidden(true)  // spoken as the field's label instead
             TextField(placeholder, text: $text)
+                .accessibilityLabel(label)
                 .textFieldStyle(.plain)
                 .font(Theme.Fonts.body(13.5))
                 .foregroundStyle(Theme.slate)
@@ -1369,6 +1419,7 @@ struct CachedThumbImage: View {
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .accessibilityHidden(true)  // thumbnails always sit next to the clip name
         .task(id: cacheKey) {
             if ThumbImageCache.cached(key: cacheKey) != nil { return }
             let fetched = await ThumbImageCache.load(url: url, maxPixelSize: maxPixelSize)

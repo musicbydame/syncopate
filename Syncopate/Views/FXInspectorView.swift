@@ -59,6 +59,7 @@ struct FXInspectorView: View {
                     set: { v in queue.updateEdit(clip.id, persist: false) { $0.fxIntensity = v } }),
                        in: 0.25...1.5) { editing in if !editing { queue.updateEdit(clip.id) { _ in } } }
                     .tint(Theme.accent)
+                    .accessibilityLabel("Intensity")
                 Text("\(Int((edit.fxIntensity * 100).rounded()))%")
                     .font(Theme.Fonts.mono(12)).foregroundStyle(Theme.muted).frame(width: 40, alignment: .trailing)
             }
@@ -68,6 +69,7 @@ struct FXInspectorView: View {
                 GlassSegmentBar(options: [(0.5, "½×"), (1.0, "1×"), (2.0, "2×")], selection: Binding(
                     get: { edit.fxSpeed },
                     set: { v in queue.updateEdit(clip.id) { $0.fxSpeed = v } }))
+                    .accessibilityLabel("Rate")
             }
         }
         .padding(12)
@@ -95,7 +97,7 @@ struct FXInspectorView: View {
                     } label: {
                         Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint)
                     }
-                    .buttonStyle(.plain).help("Remove effect")
+                    .buttonStyle(.plain).iconLabel("Remove \(item.fx.title)")
                 }
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 5).fill(Theme.surface2))
@@ -147,9 +149,12 @@ struct FXPreviewTile: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Add \(fx.title)")
+        .accessibilityValue(count > 0 ? "\(count) applied" : "")
         .onHover { h in withAnimation(Theme.Motion.micro) { hovering = h } }
         .draggable(fx.dragPayload)
-        .help("\(fx.help) — Hover to preview, drag onto timeline or click to add.")
+        .help(fx.help)
     }
 
     @ViewBuilder private func previewImage(t: Double) -> some View {

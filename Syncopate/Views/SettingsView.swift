@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import SwiftUI
 
 /// ⌘, — tabs, all persisted to UserDefaults via `@AppStorage`.
@@ -34,11 +35,13 @@ struct SettingsView: View {
     @AppStorage(Prefs.colorScheme) private var colorScheme = "system"
     @AppStorage(Prefs.safeZones) private var safeZones = "ig"
     @AppStorage(Prefs.hapticSnap) private var hapticSnap = true
+    @State private var copiedDiagnostics = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             // Hooks & AI stays hidden until hook suggestions ship.
             EditorialTabBar(options: Tab.allCases.filter { $0 != .hooks }.map { ($0, $0.rawValue) }, selection: $tab)
+                .accessibilityLabel("Settings")
             VStack(alignment: .leading, spacing: 16) {
                 switch tab {
                 case .autoEditor:
@@ -70,23 +73,9 @@ struct SettingsView: View {
     @ViewBuilder private var folders: some View {
         folderRow("Watched Drop Folder", $watchFolder)
         labeled("Cine3 renders") {
-            MiniPillButton(title: "Connect Workspace…") {
-                let panel = NSOpenPanel()
-                panel.canChooseDirectories = true
-                panel.canChooseFiles = false
-                panel.message = "Choose a Cine3 workspace to use its output folder as your Watched Drop Folder."
-                guard panel.runModal() == .OK, let root = panel.url else { return }
-                let output = root.appendingPathComponent("output", isDirectory: true)
-                guard (try? output.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
-                    let alert = NSAlert()
-                    alert.messageText = "Choose a workspace containing an output folder."
-                    alert.runModal()
-                    return
-                }
-                watchFolder = output.path
-            }
+            MiniPillButton(title: "Connect Workspace…") { connectWorkspace() }
         }
-        folderRow("Masters / Bounces", $mastersFolder)
+        folderRow("Audio files folder", $mastersFolder)
         folderRow("Proxy & thumbnail cache", $proxyCache)
         toggle("Auto-process new drops", $autoProcess)
         toggle("Start fresh on launch", $startFresh)
@@ -98,11 +87,29 @@ struct SettingsView: View {
         slider("Studio camera-mic blend", $studioBlend, 0...0.5, format: { "\(Int($0 * 100))%" })
         slider("Live DJ room blend (250 Hz HPF)", $clubBlend, 0...0.5, format: { "\(Int($0 * 100))%" })
         labeled("Loudness") {
-            GlassSegmentBar(options: [("-14", "-14 LUFS"), ("-12", "-12 LUFS"), ("raw", "Raw Master")], selection: $targetLUFS)
+            GlassSegmentBar(options: [("-14", "-14 LUFS"), ("-12", "-12 LUFS"), ("raw", "Raw")], selection: $targetLUFS)
         }
         labeled("True-peak ceiling") {
             GlassSegmentBar(options: [(-1.0, "-1.0 dBTP"), (-1.5, "-1.5 dBTP")], selection: $truePeak)
         }
+    }
+
+    private func connectWorkspace() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.message = "Choose a Cine3 workspace to use its output folder as your Watched Drop Folder."
+        guard panel.runModal() == .OK, let root = panel.url else { return }
+        let output = root.appendingPathComponent("output", isDirectory: true)
+        guard (try? output.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+            let alert = NSAlert()
+            alert.messageText = "No output folder in that workspace."
+            alert.addButton(withTitle: "Choose Again…")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertFirstButtonReturn { connectWorkspace() }
+            return
+        }
+        watchFolder = output.path
     }
 
     @ViewBuilder private var captions: some View {
@@ -122,7 +129,7 @@ struct SettingsView: View {
         labeled("Hook engine") {
             GlassSegmentBar(options: [("claude", "Claude CLI"), ("api", "API"), ("offline", "Offline")], selection: $hookEngine)
         }
-        GlassField(label: "Dame Hub snapshot.json (optional)", text: $snapshotPath)
+        GlassField(label: "Voice snapshot.json (optional)", text: $snapshotPath)
         GlassField(label: "Voice rules", placeholder: "e.g. no emojis, lowercase, under 8 words", text: $voiceRules)
     }
 
@@ -138,43 +145,74 @@ struct SettingsView: View {
             GlassSegmentBar(options: [("ig", "IG Reels"), ("tiktok", "TikTok"), ("both", "Both"), ("off", "Off")], selection: $safeZones)
         }
         toggle("Haptic tick on beat / drop snap", $hapticSnap)
+        labeled("Diagnostics") {
+            MiniPillButton(title: copiedDiagnostics ? "Copied" : "Copy diagnostics") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(Self.diagnostics(), forType: .string)
+                copiedDiagnostics = true
+            }
+        }
+    }
+
+    /// Plain-text bug-report bundle: versions, hardware, non-path prefs and this run's app log.
+    private static func diagnostics() -> String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        var size = 0
+        sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
+        var chip = [CChar](repeating: 0, count: max(size, 1))
+        sysctlbyname("machdep.cpu.brand_string", &chip, &size, nil, 0)
+        let d = UserDefaults.standard
+        let prefs = [Prefs.autoProcess, Prefs.startFresh, Prefs.autoSync, Prefs.syncConfidence, Prefs.studioBlend,
+                     Prefs.clubBlend, Prefs.targetLUFS, Prefs.truePeak, Prefs.whisperModel, Prefs.captionPreset,
+                     Prefs.colorScheme, Prefs.safeZones, Prefs.hapticSnap, Prefs.agentCLI]
+            .map { key in "\(key): \(d.object(forKey: key).map { "\($0)" } ?? "default")" }
+        // shortcut: .currentProcessIdentifier only sees this launch's log, upgrade to a file log if earlier runs matter.
+        let entries = (try? OSLogStore(scope: .currentProcessIdentifier)
+            .getEntries(matching: NSPredicate(format: "subsystem == %@", "com.syncopate.app"))) ?? AnySequence([])
+        let logLines = entries.compactMap { $0 as? OSLogEntryLog }.suffix(200)
+            .map { "\($0.date.formatted(.iso8601)) \($0.composedMessage)" }
+        return ([
+            "Syncopate \(info["CFBundleShortVersionString"] ?? "?") (\(info["CFBundleVersion"] ?? "?"))",
+            "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            "Chip: \(String(decoding: chip.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))",
+            "whisper-cli: \(Transcriber.cli == nil ? "missing" : "present")",
+        ] + prefs + ["", "Log (last \(logLines.count)):"] + logLines).joined(separator: "\n")
     }
 
     // MARK: Rows
 
     private func labeled<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {
         HStack {
-            Text(label).font(Theme.Fonts.body(13.5)).foregroundStyle(Theme.slate)
+            Text(label).font(Theme.Fonts.body(13.5)).foregroundStyle(Theme.slate).accessibilityHidden(true)
             Spacer()
             content()
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
     }
 
     private func toggle(_ label: String, _ isOn: Binding<Bool>) -> some View {
-        labeled(label) { GlassSwitch(isOn: isOn) }
+        labeled(label) { GlassSwitch(isOn: isOn).accessibilityLabel(label) }
     }
 
     private func slider(_ label: String, _ value: Binding<Double>, _ range: ClosedRange<Double>,
                         format: @escaping (Double) -> String) -> some View {
         labeled(label) {
             Slider(value: value, in: range).frame(width: 180).tint(Theme.accent)
+                .accessibilityLabel(label).accessibilityValue(format(value.wrappedValue))
             Text(format(value.wrappedValue)).font(Theme.Fonts.mono(12.5)).foregroundStyle(Theme.muted)
-                .frame(width: 44, alignment: .trailing)
+                .frame(width: 44, alignment: .trailing).accessibilityHidden(true)
         }
     }
 
     private func folderRow(_ label: String, _ path: Binding<String>) -> some View {
-        labeled(label) {
-            Text((path.wrappedValue as NSString).abbreviatingWithTildeInPath)
-                .font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
+        let missing = !path.wrappedValue.isEmpty && !FileManager.default.fileExists(atPath: path.wrappedValue)
+        return labeled(label) {
+            Text((missing ? "Missing · " : "") + (path.wrappedValue as NSString).abbreviatingWithTildeInPath)
+                .font(Theme.Fonts.body(12.5)).foregroundStyle(missing ? Theme.red : Theme.muted)
                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 260, alignment: .trailing)
             MiniPillButton(title: "Choose…") {
-                let panel = NSOpenPanel()
-                panel.canChooseDirectories = true
-                panel.canChooseFiles = false
-                panel.canCreateDirectories = true
-                panel.directoryURL = URL(fileURLWithPath: path.wrappedValue)
-                if panel.runModal() == .OK, let url = panel.url { path.wrappedValue = url.path }
+                if let p = NSOpenPanel.folder(at: path.wrappedValue) { path.wrappedValue = p }
             }
         }
     }
@@ -189,7 +227,7 @@ struct AgentCLIControls: View {
     @Environment(AgentSession.self) private var session
     @State private var prompt = ""
     @State private var profiles: [String] = []
-    @State private var error: String?
+    @State private var error: ErrorFix?
 
     private var extraPaths: [String] {
         (try? JSONDecoder().decode([String].self, from: extras)) ?? []
@@ -228,7 +266,7 @@ struct AgentCLIControls: View {
                     Button("Add CLI…") {
                         guard let url = pick(directory: false) else { return }
                         guard FileManager.default.isExecutableFile(atPath: url.path) else {
-                            error = "Choose an executable file."
+                            error = ErrorFix("Not an executable file.")
                             return
                         }
                         if !extraPaths.contains(url.path) {
@@ -237,9 +275,9 @@ struct AgentCLIControls: View {
                         refresh()
                     }
                 }
-                Text("open -b com.musicbydame.syncopate syncopate://auto-editor/rough-cut")
+                Text("open -b com.syncopate.app syncopate://auto-editor/rough-cut")
                     .font(Theme.Fonts.mono(12)).textSelection(.enabled)
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { error }
             }
         }
         .onAppear { refresh() }
@@ -283,7 +321,9 @@ struct AgentCLIControls: View {
     private func send(_ url: URL, config: String? = nil) {
         var directory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: workspace, isDirectory: &directory), directory.boolValue else {
-            error = "Choose a Cine3 workspace in Settings → Auto Editor first."
+            error = ErrorFix("No Cine3 workspace.", fix: "Choose folder…") {
+                if let p = NSOpenPanel.folder(at: workspace) { workspace = p; error = nil }
+            }
             return
         }
         error = nil

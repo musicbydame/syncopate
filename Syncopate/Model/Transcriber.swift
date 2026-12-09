@@ -2,6 +2,7 @@ import AVFoundation
 import Accelerate
 import Foundation
 import Speech
+import os
 
 /// Local whisper.cpp (`whisper-cli`, `brew install whisper-cpp`) with DTW token timing. Fully offline once the model is on disk.
 enum Transcriber {
@@ -14,12 +15,13 @@ enum Transcriber {
     static func model(_ id: String?) -> Model { models.first { $0.id == id } ?? models[0] }
 
     enum Failure: LocalizedError {
-        case noCLI, noAudio, whisper(String)
+        case noCLI, noAudio, noSpeech, whisper(String)
         var errorDescription: String? {
             switch self {
-            case .noCLI: "Whisper isn't installed and Homebrew wasn't found. Install Homebrew from brew.sh, then Transcribe again."
-            case .noAudio: "This clip has no audio to transcribe."
-            case .whisper(let s): "whisper failed: \(s)"
+            case .noCLI: "Whisper needs Homebrew."
+            case .noAudio: "No audio to transcribe."
+            case .noSpeech: "No vocals found."
+            case .whisper(let s): "Whisper failed: \(s)"
             }
         }
     }
@@ -60,7 +62,10 @@ enum Transcriber {
 
     private static func fetch(_ src: URL, to dest: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
         let (bytes, response) = try await URLSession.shared.bytes(from: src)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.whisper("model download failed") }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            Logger.app.error("model download \(src.lastPathComponent, privacy: .public) got HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)")
+            throw Failure.whisper("model download failed")
+        }
         try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
         let part = dest.appendingPathExtension("part")
         try? FileManager.default.removeItem(at: part)
@@ -91,7 +96,7 @@ enum Transcriber {
     static func source(for clip: Clip) -> (url: URL, offset: Double, label: String) {
         let offset = (clip.analysis?.offset ?? 0) + clip.edit.nudge
         if let v = clip.edit.vocalPath { return (URL(fileURLWithPath: v), offset, "Vocal stem") }
-        if let m = clip.analysis?.masterPath { return (URL(fileURLWithPath: m), offset, "Synced master") }
+        if let m = clip.analysis?.masterPath { return (URL(fileURLWithPath: m), offset, "Synced audio file") }
         return (clip.url, 0, "Camera mic")
     }
 
@@ -265,10 +270,12 @@ enum Transcriber {
                         c.resume()
                     } else {
                         let tail = log.text.split(separator: "\n").suffix(2).joined(separator: " ")
+                        Logger.app.error("\(exe.lastPathComponent, privacy: .public) exited \(p.terminationStatus): \(tail, privacy: .public)")
                         c.resume(throwing: Failure.whisper(tail.isEmpty ? "exit \(p.terminationStatus)" : tail))
                     }
                 }
                 do { try p.run() } catch {
+                    Logger.app.error("couldn't launch \(exe.path, privacy: .public): \(String(describing: error), privacy: .public)")
                     err.fileHandleForReading.readabilityHandler = nil
                     p.terminationHandler = nil
                     c.resume(throwing: error)

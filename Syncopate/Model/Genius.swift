@@ -9,8 +9,8 @@ enum Genius {
         case unreachable(String)
         var errorDescription: String? {
             switch self {
-            case .noLyrics: "Couldn't read lyrics from that Genius page. Copy the lyrics text and paste that instead."
-            case .unreachable(let msg): "Couldn't load Genius (\(msg)). Check your connection or paste the lyrics text instead."
+            case .noLyrics: "No lyrics on that page. Paste the lyrics text instead."
+            case .unreachable(let msg): "Couldn't load Genius (\(msg))."
             }
         }
     }
@@ -31,7 +31,7 @@ enum Genius {
         normalizedURL(s) != nil
     }
 
-    /// Search page for a master's title, minus version tags: "Song (Dame Remix) [DM v3]" → "Song".
+    /// Search page for a master's title, minus version tags: "Song (Club Remix) [v3]" → "Song".
     static func searchURL(_ title: String) -> URL {
         let q = title
             .replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)

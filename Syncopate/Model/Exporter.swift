@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import Foundation
+import os
 
 /// Render settings shared by both windows' Export. Stored in UserDefaults so the last choice sticks.
 struct ExportSettings: Codable, Hashable, Sendable {
@@ -169,6 +170,7 @@ enum Exporter {
 
         if job.cancelled || reader.status == .failed || writer.status == .failed {
             let error = writer.error ?? reader.error ?? CancellationError()
+            if !(error is CancellationError) { Logger.app.error("export failed: \(String(describing: error), privacy: .public)") }
             writer.cancelWriting()
             try? FileManager.default.removeItem(at: url)
             throw error

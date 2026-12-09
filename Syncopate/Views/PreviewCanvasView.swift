@@ -16,6 +16,9 @@ struct PreviewCanvasView: View {
             }
             SafeZoneOverlay(mode: zones)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Preview")
+        .accessibilityAddTraits(.updatesFrequently)
         .aspectRatio(9.0 / 16.0, contentMode: .fit)
         .overlay(alignment: .top) {
             if showHUD, let hud = playback.hud {
@@ -113,6 +116,7 @@ struct PhoneCheckView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
             .onTapGesture { playback.toggle() }
+            .accessibilityAction(named: playback.isPlaying ? "Pause" : "Play") { playback.toggle() }
             .preferredColorScheme(.dark)
     }
 }

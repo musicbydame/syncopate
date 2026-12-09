@@ -162,4 +162,49 @@ struct Project: Codable, Hashable, Sendable {
     func snapPoints(excluding id: TrackClip.ID?, playhead: Double) -> [Double] {
         [0, playhead] + clips.filter { $0.id != id }.flatMap { [$0.start, $0.end] }
     }
+
+    /// Source files that aren't on disk.
+    func missingPaths(exists: (String) -> Bool = FileManager.default.fileExists(atPath:)) -> Set<String> {
+        Set(clips.map(\.path).filter { !exists($0) })
+    }
+
+    /// Points clips at `old` to `new`, then every other missing clip to a same-named file beside `new` when one exists.
+    mutating func relink(_ old: String, to new: String, exists: (String) -> Bool = FileManager.default.fileExists(atPath:)) {
+        let folder = URL(fileURLWithPath: new).deletingLastPathComponent()
+        for i in clips.indices {
+            if clips[i].path == old {
+                clips[i].path = new
+            } else if !exists(clips[i].path) {
+                let candidate = folder.appendingPathComponent(URL(fileURLWithPath: clips[i].path).lastPathComponent).path
+                if exists(candidate) { clips[i].path = candidate }
+            }
+        }
+    }
+
+    static let fileExtension = "syncopate"
+
+    /// `<name>.syncopate` in `folder`, numbered ("Untitled 2") when taken.
+    static func freeURL(_ name: String, in folder: URL, exists: (String) -> Bool = FileManager.default.fileExists(atPath:)) -> URL {
+        var n = 1, url = folder.appendingPathComponent(name).appendingPathExtension(fileExtension)
+        while exists(url.path) {
+            n += 1
+            url = folder.appendingPathComponent("\(name) \(n)").appendingPathExtension(fileExtension)
+        }
+        return url
+    }
+
+    /// Moves the old single-project autosave into `folder` as "Untitled" when no named project exists yet; returns its new URL.
+    static func migrateLegacy(_ legacy: URL, into folder: URL) -> URL? {
+        let fm = FileManager.default
+        let existing = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        guard fm.fileExists(atPath: legacy.path), !existing.contains(where: { $0.pathExtension == fileExtension }) else { return nil }
+        let dest = folder.appendingPathComponent("Untitled").appendingPathExtension(fileExtension)
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try fm.moveItem(at: legacy, to: dest)
+            return dest
+        } catch {
+            return nil
+        }
+    }
 }

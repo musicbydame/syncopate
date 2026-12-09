@@ -35,15 +35,28 @@ struct RootView: View {
             } else if mode == .autoEditor {
                 VStack(spacing: 16) {
                     Text("Auto Editor").font(.title)
-                    Text(workspace.isEmpty ? "Choose a Cine3 workspace in Settings → Auto Editor." : workspace)
-                        .textSelection(.enabled)
+                    if workspace.isEmpty {
+                        ErrorFix("No Cine3 workspace.", fix: "Choose folder…") { chooseWorkspace() }.frame(maxWidth: 360)
+                    } else {
+                        Text(workspace).textSelection(.enabled)
+                    }
                     Text("Append up to three seconds from the middle of each video in raws/, in filename order.")
                     Button("Build Rough Cut") { buildCut() }
                         .disabled(workspace.isEmpty || editor.buildingCut)
                     AgentCLIControls().fixedSize(horizontal: false, vertical: true)
                     SettingsLink { Text("Settings…") }
                     if editor.buildingCut { ProgressView() }
-                    if let message = editor.cutStatus { Text(message) }
+                    if let message = editor.cutStatus {
+                        if !editor.cutFailed {
+                            Text(message)
+                        } else if FileManager.default.fileExists(atPath: workspace + "/raws") {
+                            ErrorFix(message, fix: "Show in Finder") {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: workspace + "/raws", isDirectory: true))
+                            }.frame(maxWidth: 360)
+                        } else {
+                            ErrorFix(message, fix: "Choose folder…") { chooseWorkspace() }.frame(maxWidth: 360)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .editorPanel()
@@ -89,6 +102,10 @@ struct RootView: View {
         Task { await editor.buildRoughCut(in: root) }
     }
 
+    private func chooseWorkspace() {
+        if let p = NSOpenPanel.folder(at: workspace.isEmpty ? Prefs.home : workspace) { workspace = p }
+    }
+
     private func openInEditor(_ clip: Clip) {
         editor.add([clip.url])
         withAnimation(Theme.Motion.short) { mode = .editor }
@@ -108,7 +125,8 @@ private struct TopBar: View {
             Wordmark()
             Rectangle().fill(Theme.line2).frame(width: 1, height: 24)
             GlassSegmentBar(options: [(RootView.Mode.sync, "Sync"), (RootView.Mode.editor, "Editor"), (.autoEditor, "Auto Editor")], selection: $mode)
-                .help("Choose a workspace")
+                .accessibilityLabel("Workspace")
+                .help("Workspace (⇧⌘E)")
             Button("") { withAnimation(Theme.Motion.short) { mode = mode == .sync ? .editor : .sync } }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .opacity(0).frame(width: 0, height: 0).allowsHitTesting(false)
@@ -123,7 +141,8 @@ private struct TopBar: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(railOpen ? Theme.slate : Theme.muted)
                 .keyboardShortcut("0", modifiers: .command)
-                .help("Toggle Drop Queue")
+                .iconLabel("Drop Queue", key: "⌘0")
+                .accessibilityValue(railOpen ? "Shown" : "Hidden")
                 HStack(spacing: 6) {
                     Text(queue.folder?.lastPathComponent ?? "Drop Folder")
                         .foregroundStyle(Theme.muted)
@@ -156,13 +175,14 @@ private struct TopBar: View {
                 Rectangle().fill(Theme.line2).frame(width: 1, height: 20)
                 GlassSegmentBar(options: [(false, "9:16"), (true, "16:9")], selection: Binding(
                     get: { editor.project.landscape }, set: { editor.setLandscape($0) }))
-                    .help("Canvas aspect: vertical reel or landscape")
+                    .accessibilityLabel("Canvas aspect")
+                    .help("Canvas aspect")
                 Spacer()
                 HStack(spacing: 12) {
                     Button { editor.undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                        .disabled(!editor.canUndo).help("Undo")
+                        .disabled(!editor.canUndo).iconLabel("Undo", key: "⌘Z")
                     Button { editor.redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                        .disabled(!editor.canRedo).help("Redo")
+                        .disabled(!editor.canRedo).iconLabel("Redo", key: "⇧⌘Z")
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 14, weight: .medium))
@@ -183,7 +203,7 @@ private struct TopBar: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.slate)
-            .help("Settings")
+            .iconLabel("Settings", key: "⌘,")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 84)  // clears the hidden title bar's traffic lights

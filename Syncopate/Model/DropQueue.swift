@@ -3,6 +3,7 @@ import AppKit
 import CoreServices
 import SwiftUI
 import UniformTypeIdentifiers
+import os
 
 /// Watches the Drop Folder with FSEvents and indexes every video that lands in it.
 /// Read-only on sources: thumbnails go to the cache folder, never next to the clip.
@@ -76,7 +77,10 @@ final class DropQueue {
         }
         Task {
             for src in videos {
-                guard let dest = try? await Task.detached(operation: { try Self.copyIn(src, to: folder) }).value else { continue }
+                guard let dest = try? await Task.detached(operation: { try Self.copyIn(src, to: folder) }).value else {
+                    Logger.app.error("import copy failed: \(src.lastPathComponent, privacy: .public)")
+                    continue
+                }
                 if let master { link(master: master, to: dest) }
                 pendingSelect = dest
             }

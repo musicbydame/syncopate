@@ -81,6 +81,15 @@ struct ClipEdit: Codable, Sendable, Hashable {
         fx = v(.fx, fx); fxClips = v(.fxClips, fxClips); fxFromDrop = v(.fxFromDrop, fxFromDrop)
         fxIntensity = v(.fxIntensity, fxIntensity); fxSpeed = v(.fxSpeed, fxSpeed)
     }
+
+    /// Same values the Audio tab's Studio / Club segment sets.
+    mutating func apply(_ p: Preset) {
+        blend = p.club ? UserDefaults.standard.object(forKey: Prefs.clubBlend) as? Double ?? 0.15 : 0
+        loudness = p.loudness
+        fx = p.fx
+        captionStyle = p.captionStyle
+        captionPosition = p.captionPosition
+    }
 }
 
 enum Timecode {

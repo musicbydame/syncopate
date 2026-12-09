@@ -43,21 +43,24 @@ struct StageView: View {
                     }
                     .foregroundStyle(zones == "off" ? Theme.muted : Theme.slate)
                 }
-                .help("Cycle safe-zone overlay: Off / IG Reels / TikTok / Both")
+                .accessibilityLabel("Safe zones")
+                .accessibilityValue(["ig": "IG Reels", "tiktok": "TikTok", "both": "Both"][zones] ?? "Off")
+                .help("Safe zones")
                 Button { openWindow(id: "phone") } label: { Image(systemName: "iphone") }
                     .foregroundStyle(Theme.muted)
-                    .help("Phone Check pop-out")
+                    .iconLabel("Phone check")
             }
             .frame(width: 170, alignment: .leading)
             Spacer()
             Button { playback.seek(0) } label: { Image(systemName: "backward.end.fill") }
-                .help("Back to in-point")
+                .iconLabel("Back to in-point")
             Button { playback.toggle() } label: {
                 Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 19))
                     .frame(width: 22)
                     .contentTransition(.symbolEffect(.replace))
             }
+            .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
             .help("Play / Pause (Space)")
             HStack(spacing: 10) {
                 Text(Timecode.smpte(clip == nil ? nil : playback.time, fps: clip?.fps))
@@ -67,11 +70,14 @@ struct StageView: View {
                     .foregroundStyle(Theme.muted)
             }
             .font(Theme.Fonts.mono(13, weight: .medium))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Time")
+            .accessibilityValue("\(Timecode.smpte(clip == nil ? nil : playback.time, fps: clip?.fps)) of \(Timecode.smpte(clip?.duration, fps: clip?.fps))")
             Spacer()
             HStack(spacing: 8) {
-                flag("Loop", on: playback.looping)
-                flag("Cam", on: playback.monitor == .camera)
-                flag("FX off", on: playback.fxBypass)
+                flag("Loop", on: playback.looping).help("Loop hook (L)")
+                flag("Cam", on: playback.monitor == .camera).help("Camera audio (M)")
+                flag("FX off", on: playback.fxBypass).help("FX bypass (F)")
             }
             .frame(width: 170, alignment: .trailing)
         }
