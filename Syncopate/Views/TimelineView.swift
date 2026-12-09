@@ -595,7 +595,8 @@ struct Playhead: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(String(format: "%d:%05.2f", Int(time) / 60, time.truncatingRemainder(dividingBy: 60)))
+            let cs = Int((time * 100).rounded())  // round once so 59.996 shows 1:00.00, not 0:60.00
+            Text(String(format: "%d:%02d.%02d", cs / 6000, cs / 100 % 60, cs % 100))
                 .font(Theme.Fonts.mono(11, weight: .semibold))
                 .foregroundStyle(Theme.accentInk)
                 .padding(.horizontal, 7)
