@@ -11,8 +11,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "2.2"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "2.3"
+    CURRENT_PROJECT_VERSION: "5"
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     DEVELOPMENT_TEAM: ""
@@ -24,12 +24,6 @@ targets:
     platform: macOS
     sources:
       - path: Syncopate
-        excludes:
-          - Resources/Fonts
-      - path: Syncopate/Resources/Fonts
-        type: folder
-        buildPhase: resources
-        # Space Grotesk (SIL OFL, see OFL.txt); registered at launch via ATSApplicationFontsPath.
     dependencies:
       - package: Sparkle
     info:
@@ -43,7 +37,6 @@ targets:
             CFBundleURLSchemes: [syncopate]
         CFBundleName: Syncopate
         LSApplicationCategoryType: public.app-category.video
-        ATSApplicationFontsPath: Fonts
         CFBundleIconFile: Syncopate
         NSHumanReadableCopyright: © 2026 Syncopate
         SUFeedURL: https://raw.githubusercontent.com/musicbydame/syncopate/main/appcast.xml

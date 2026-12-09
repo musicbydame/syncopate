@@ -147,13 +147,13 @@ enum Theme {
     static let hypeddit = amber
 
     enum Fonts {
-        static func display(_ size: CGFloat) -> Font { .custom("SpaceGrotesk-Medium", size: size) }
-        static func serif(_ size: CGFloat) -> Font { .custom("SpaceGrotesk-Regular", size: size) }
-        static func body(_ size: CGFloat = 14) -> Font { .custom("SpaceGrotesk-Regular", size: size) }
-        static func medium(_ size: CGFloat = 14) -> Font { .custom("SpaceGrotesk-Medium", size: size) }
+        // SF Pro Condensed, the logo wordmark's face (RootView `Wordmark`).
+        static func display(_ size: CGFloat) -> Font { .system(size: size, weight: .bold).width(.condensed) }
+        static func serif(_ size: CGFloat) -> Font { body(size) }
+        static func body(_ size: CGFloat = 14) -> Font { .system(size: size).width(.condensed) }
+        static func medium(_ size: CGFloat = 14) -> Font { .system(size: size, weight: .medium).width(.condensed) }
         static func mono(_ size: CGFloat = 12, weight: Font.Weight = .regular) -> Font {
-            let isHeavy = weight == .medium || weight == .semibold || weight == .bold || weight == .heavy || weight == .black
-            return .custom(isHeavy ? "SpaceGrotesk-Medium" : "SpaceGrotesk-Regular", size: size).monospacedDigit()
+            .system(size: size, weight: weight).width(.condensed).monospacedDigit()
         }
     }
 

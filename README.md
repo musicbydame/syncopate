@@ -156,7 +156,7 @@ Syncopate uses a "sunset editorial" look: deep obsidian and lavender surfaces, v
 | 3 | Export: 1080×1920 MP4 with center-crop, burned-in captions and the synced mix (`⌘E`, to `~/Movies/Syncopate Exports`) | ✅ Done. Metal FX and loudness boost (gain above 0 dB + limiter) are next |
 | 4 | On-device word-level captions via whisper (stem-aware), transcript editor, hand-added lines, 12 caption styles | ✅ Done, burned in on export |
 | 5 | Hook suggestions via `claude -p`, using keyframes, BPM, drop timing and your voice rules | Planned |
-| 6 | Public release: Space Grotesk, Sparkle updates, named projects + relink, accessibility, presets, fix-it errors | In progress. Next ideas: [docs/ROADMAP.md](docs/ROADMAP.md) |
+| 6 | Public release: SF Pro Condensed UI, Sparkle updates, named projects + relink, accessibility, presets, fix-it errors | In progress. Next ideas: [docs/ROADMAP.md](docs/ROADMAP.md) |
 
 ## Download
 
@@ -176,7 +176,7 @@ xcodebuild -scheme Syncopate test   # sync accuracy + beat/drop unit tests
 
 The Xcode project is generated from `project.yml` and isn't checked in.
 
-**Fonts:** the UI uses [Space Grotesk](https://github.com/floriankarsten/space-grotesk) Regular and Medium, bundled from `Syncopate/Resources/Fonts/` under the SIL Open Font License (`OFL.txt` in the same folder).
+**Fonts:** the UI uses SF Pro Condensed, the system face from the logo wordmark, so no fonts are bundled.
 
 The app isn't sandboxed on purpose: it watches and reads folders you choose anywhere on disk.
 

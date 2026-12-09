@@ -2,7 +2,7 @@
 
 ## Phase 6 — Public release (in progress)
 
-- Space Grotesk (SIL OFL) replaces Apfel Grotezk, bundled in the repo
+- SF Pro Condensed (the logo wordmark's face) app wide; no bundled fonts
 - Syncopate-only branding, bundle ID `com.syncopate.app`
 - Sparkle auto-updates with an appcast
 - VoiceOver labels, keyboard reach, Reduce Motion, hover tooltips
