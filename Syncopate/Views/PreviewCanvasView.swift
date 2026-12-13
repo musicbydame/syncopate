@@ -1,7 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-/// 9:16 canvas: center-crop fill (16:9 sources crop to the middle), safe-zone ghosts, HUD pill.
+/// 9:16 canvas: center-crop fill (16:9 sources crop to the middle), safe-zone ghosts, status overlay.
 /// shortcut: AVPlayerLayer, not the Metal compositor; Phase 3 swaps in the AVVideoCompositing renderer for FX.
 struct PreviewCanvasView: View {
     @Environment(Playback.self) private var playback
@@ -27,8 +27,8 @@ struct PreviewCanvasView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .frame(height: 28)
-                    .background(Capsule().fill(.black.opacity(0.6)))
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                    .background(Rectangle().fill(.black))
+                    .overlay(Rectangle().strokeBorder(.white.opacity(0.18), lineWidth: 1))
                     .padding(.top, 14)
                     .transition(.opacity.combined(with: .offset(y: -6)))
             }
@@ -111,7 +111,6 @@ struct PhoneCheckView: View {
 
     var body: some View {
         PreviewCanvasView(showHUD: false)
-            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)

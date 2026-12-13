@@ -43,7 +43,9 @@ struct CaptionsInspectorView: View {
     private var sourceCard: some View {
         let src = Transcriber.source(for: clip)
         return VStack(alignment: .leading, spacing: 10) {
-            Picker("Listen to", selection: Binding(get: { edit.captionSource }, set: { v in
+            HStack(spacing: 10) {
+            Text("Listen to").font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
+            EditorPicker(label: "Listen to", title: ["automatic": "Automatic", "camera": "Camera mic", "music": "Music file", "stem": "Vocal stem"][edit.captionSource.rawValue] ?? "", selection: Binding(get: { edit.captionSource }, set: { v in
                 error = nil
                 queue.captionErrors[clip.id] = nil
                 queue.updateEdit(clip.id) { $0.captionSource = v }
@@ -54,6 +56,7 @@ struct CaptionsInspectorView: View {
                 Text("Vocal stem").tag(ClipEdit.CaptionSource.stem).disabled(edit.vocalPath == nil)
             }
             .disabled(busy)
+            }
             HStack(spacing: 10) {
                 Image(systemName: "captions.bubble").foregroundStyle(edit.captions.isEmpty ? Theme.muted : Theme.music)
                 VStack(alignment: .leading, spacing: 3) {
@@ -64,7 +67,7 @@ struct CaptionsInspectorView: View {
                         .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 4)
-                MiniPillButton(title: busy ? "Cancel" : edit.captions.isEmpty ? "Transcribe" : "Redo",
+                EditorButton(title: busy ? "Cancel" : edit.captions.isEmpty ? "Transcribe" : "Redo",
                                warning: busy) { busy ? cancel() : transcribe() }
             }
             if busy {
@@ -80,21 +83,21 @@ struct CaptionsInspectorView: View {
             if let error { error }
             else if let issue = queue.captionErrors[clip.id] { failed(issue) }
             HStack {
-                if !clip.isLinked { MiniPillButton(title: "Link music…") { queue.pickMaster(for: clip.id) } }
+                if !clip.isLinked { EditorButton(title: "Link music…") { queue.pickMaster(for: clip.id) } }
                 Spacer()
                 if edit.vocalPath != nil {
-                    MiniPillButton(title: "Remove stem") { queue.updateEdit(clip.id) {
+                    EditorButton(title: "Remove stem") { queue.updateEdit(clip.id) {
                         $0.vocalPath = nil
                         if $0.captionSource == .stem { $0.captionSource = .automatic }
                     } }
                 } else {
-                    MiniPillButton(title: "Stem…") { pickStem() }.disabled(!clip.isLinked)
+                    EditorButton(title: "Stem…") { pickStem() }.disabled(!clip.isLinked)
                 }
             }.disabled(busy)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(stemTargeted ? Theme.accentTint : Theme.surface2))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+        .background(RoundedRectangle(cornerRadius: 2).fill(stemTargeted ? Theme.accentTint : Theme.surface2))
+        .overlay(RoundedRectangle(cornerRadius: 2)
             .strokeBorder(stemTargeted ? Theme.accent : Theme.line, style: StrokeStyle(lineWidth: 1, dash: stemTargeted ? [4, 3] : [])))
         .dropDestination(for: URL.self) { urls, _ in
             guard !busy, clip.isLinked, let url = urls.first(where: { AudioSyncEngine.audioExtensions.contains($0.pathExtension.lowercased()) }) else { return false }
@@ -125,25 +128,25 @@ struct CaptionsInspectorView: View {
                     }
                 }
                 Spacer(minLength: 4)
-                if lyrics != nil { MiniPillButton(title: "Remove") { setLyrics(nil) } }
+                if lyrics != nil { EditorButton(title: "Remove") { setLyrics(nil) } }
             }
             HStack(spacing: 6) {
                 TextField("Genius link or lyrics", text: $lyricsInput, axis: .vertical)
-                    .textFieldStyle(.roundedBorder).lineLimit(1...4)
+                    .editorInput().lineLimit(1...4)
                     .font(Theme.Fonts.body(12))
                     .focused($lyricsFocused)
                     .onSubmit { linkLyrics() }
-                MiniPillButton(title: "Link") { linkLyrics() }
+                EditorButton(title: "Link") { linkLyrics() }
                     .disabled(busy || lyricsInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             HStack {
                 Spacer()
-                MiniPillButton(title: "Find on Genius") { findOnGenius() }
+                EditorButton(title: "Find on Genius") { findOnGenius() }
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.surface2))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line))
+        .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface2))
+        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.line))
     }
 
     private func setLyrics(_ text: String?) {
@@ -257,13 +260,13 @@ struct CaptionsInspectorView: View {
             HStack {
                 label("Position")
                 Spacer()
-                GlassSegmentBar(options: CaptionPosition.allCases.map { ($0, $0.title) }, selection: Binding(
+                EditorSegments(options: CaptionPosition.allCases.map { ($0, $0.title) }, selection: Binding(
                     get: { edit.captionPosition }, set: { v in queue.updateEdit(clip.id) { $0.captionPosition = v } }))
                     .accessibilityLabel("Caption position")
             }
             HStack(spacing: 10) {
                 label("Size")
-                Slider(value: Binding(get: { edit.captionSize }, set: { v in queue.updateEdit(clip.id, persist: false) { $0.captionSize = v } }),
+                EditorSlider(value: Binding(get: { edit.captionSize }, set: { v in queue.updateEdit(clip.id, persist: false) { $0.captionSize = v } }),
                        in: 0.7...1.3) { editing in if !editing { queue.updateEdit(clip.id) { _ in } } }
                     .tint(Theme.accent)
                     .accessibilityLabel("Caption size")
@@ -280,7 +283,7 @@ struct CaptionsInspectorView: View {
             HStack {
                 label(edit.captions.isEmpty ? "Lines" : "Lines · \(edit.captions.count)")
                 Spacer()
-                MiniPillButton(title: "Add at playhead") { addLine() }
+                EditorButton(title: "Add at playhead") { addLine() }
             }
             ForEach(edit.captions) { line in LineRow(line: line, focused: $focused, replace: replace, remove: remove) }
         }
@@ -341,8 +344,8 @@ struct StyleTile: View {
                     }
                 }
                 .frame(height: 46)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .clipShape(RoundedRectangle(cornerRadius: 2))
+                .overlay(RoundedRectangle(cornerRadius: 2)
                     .strokeBorder(selected ? Theme.accent : Theme.line, lineWidth: selected ? 1.5 : 1))
                 Text(style.title).font(Theme.Fonts.body(11.5)).foregroundStyle(selected ? Theme.slate : Theme.muted)
             }
@@ -388,8 +391,8 @@ private struct LineRow: View {
             }
             if open {
                 HStack(spacing: 6) {
-                    MiniPillButton(title: "Start here") { replace(line.retimed(start: playback.time, end: max(playback.time + 0.1, line.end))) }
-                    MiniPillButton(title: "End here") { replace(line.retimed(start: line.start, end: playback.time)) }
+                    EditorButton(title: "Start here") { replace(line.retimed(start: playback.time, end: max(playback.time + 0.1, line.end))) }
+                    EditorButton(title: "End here") { replace(line.retimed(start: line.start, end: playback.time)) }
                         .disabled(playback.time <= line.start)
                     Spacer()
                     Text(String(format: "%.2fs", line.end - line.start)).font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.faint)
@@ -398,8 +401,8 @@ private struct LineRow: View {
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(live || open ? Theme.surface2 : .clear))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(open ? Theme.line2 : Theme.line.opacity(live ? 1 : 0)))
+        .background(RoundedRectangle(cornerRadius: 2).fill(live || open ? Theme.surface2 : .clear))
+        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(open ? Theme.line2 : Theme.line.opacity(live ? 1 : 0)))
         .animation(Theme.Motion.micro, value: live)
         .animation(Theme.Motion.short, value: open)
     }

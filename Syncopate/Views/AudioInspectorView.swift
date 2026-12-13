@@ -32,7 +32,7 @@ struct AudioInspectorView: View {
         HStack {
             label("Sync")
             Spacer()
-            GlassSegmentBar(options: [(true, "Auto sync"), (false, "Free edit")], selection: $autoSync)
+            EditorSegments(options: [(true, "Auto sync"), (false, "Free edit")], selection: $autoSync)
                 .accessibilityLabel("Sync")
         }
         .onChange(of: autoSync) { _, auto in
@@ -62,12 +62,12 @@ struct AudioInspectorView: View {
             syncError
             HStack {
                 Spacer()
-                MiniPillButton(title: clip.isLinked ? "Swap…" : "Choose audio file…") { queue.pickMaster(for: clip.id) }
+                EditorButton(title: clip.isLinked ? "Swap…" : "Choose audio file…") { queue.pickMaster(for: clip.id) }
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(dropTargeted ? Theme.accentTint : Theme.surface2))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+        .background(RoundedRectangle(cornerRadius: 2).fill(dropTargeted ? Theme.accentTint : Theme.surface2))
+        .overlay(RoundedRectangle(cornerRadius: 2)
             .strokeBorder(dropTargeted ? Theme.accent : Theme.line, style: StrokeStyle(lineWidth: 1, dash: dropTargeted ? [4, 3] : [])))
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first(where: { AudioSyncEngine.audioExtensions.contains($0.pathExtension.lowercased()) }) else { return false }
@@ -122,7 +122,7 @@ struct AudioInspectorView: View {
                 let frame = 1 / (clip.fps ?? 30)
                 nudge("−1f", -frame); nudge("−1ms", -0.001); nudge("+1ms", 0.001); nudge("+1f", frame)
                 Spacer()
-                if clip.edit.nudge != 0 { MiniPillButton(title: "Reset") { setNudge(0) } }
+                if clip.edit.nudge != 0 { EditorButton(title: "Reset") { setNudge(0) } }
             }
             TransientView(camera: a?.transientCamera ?? [], master: a?.transientMaster ?? [], nudge: clip.edit.nudge)
                 .frame(height: 54)
@@ -131,7 +131,7 @@ struct AudioInspectorView: View {
     }
 
     private func nudge(_ title: String, _ delta: Double) -> some View {
-        MiniPillButton(title: title) { setNudge(clip.edit.nudge + delta) }
+        EditorButton(title: title) { setNudge(clip.edit.nudge + delta) }
             .iconLabel("Nudge \(delta < 0 ? "back" : "forward") 1 \(title.hasSuffix("ms") ? "ms" : "frame")")
     }
 
@@ -146,13 +146,13 @@ struct AudioInspectorView: View {
             HStack {
                 label("Camera mic")
                 Spacer()
-                GlassSegmentBar(options: [(0.0, "Studio"), (clubBlend, "Club")], selection: Binding(
+                EditorSegments(options: [(0.0, "Studio"), (clubBlend, "Club")], selection: Binding(
                     get: { clip.edit.blend },
                     set: { v in queue.updateEdit(clip.id) { $0.blend = v } }))
                     .accessibilityLabel("Camera mic")
             }
             HStack(spacing: 10) {
-                Slider(value: Binding(get: { clip.edit.blend }, set: { v in queue.updateEdit(clip.id, persist: false) { $0.blend = v } }),
+                EditorSlider(value: Binding(get: { clip.edit.blend }, set: { v in queue.updateEdit(clip.id, persist: false) { $0.blend = v } }),
                        in: 0...0.5) { editing in if !editing { queue.updateEdit(clip.id) { _ in } } }
                     .tint(Theme.accent)
                     .disabled(!clip.isLinked)
@@ -174,14 +174,14 @@ struct AudioInspectorView: View {
             HStack {
                 label("Loudness")
                 Spacer()
-                GlassSegmentBar(options: [("-14", "−14 LUFS"), ("-12", "−12"), ("raw", "Raw")], selection: Binding(
+                EditorSegments(options: [("-14", "−14 LUFS"), ("-12", "−12"), ("raw", "Raw")], selection: Binding(
                     get: { clip.edit.loudness }, set: { v in queue.updateEdit(clip.id) { $0.loudness = v } }))
                     .accessibilityLabel("Loudness")
             }
             HStack {
                 label("Ceiling")
                 Spacer()
-                GlassSegmentBar(options: [(-1.0, "−1.0 dBTP"), (-1.5, "−1.5")], selection: Binding(
+                EditorSegments(options: [(-1.0, "−1.0 dBTP"), (-1.5, "−1.5")], selection: Binding(
                     get: { clip.edit.truePeak }, set: { v in queue.updateEdit(clip.id) { $0.truePeak = v } }))
                     .accessibilityLabel("Ceiling")
             }
@@ -229,7 +229,7 @@ private struct TransientView: View {
             draw(master, offset: 0, color: Theme.resolve(Theme.music, for: scheme))
             draw(camera, offset: -shift, color: Theme.resolve(Theme.audience, for: scheme).opacity(0.85))
         }
-        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.surface3.opacity(0.6)))
-        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface3))
+        .clipShape(RoundedRectangle(cornerRadius: 2))
     }
 }

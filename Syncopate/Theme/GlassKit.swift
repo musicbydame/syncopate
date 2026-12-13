@@ -91,7 +91,7 @@ enum GlassAccent {
 
     var text: Color {
         switch self {
-        case .violet: Theme.music
+        case .violet: Theme.accent
         case .coral: Theme.audience
         case .amber: Theme.business
         case .steel: Theme.silver
@@ -454,7 +454,7 @@ struct GlassHoverLightModifier: ViewModifier {
         content
             .overlay {
                 if interactive && isHovered {
-                    RoundedRectangle(cornerRadius: min(cornerRadius, 4), style: .continuous)
+                    RoundedRectangle(cornerRadius: min(cornerRadius, 2))
                         .strokeBorder(Theme.line2, lineWidth: 1)
                         .allowsHitTesting(false)
                 }
@@ -478,7 +478,7 @@ struct GlassRowHoverModifier: ViewModifier {
         content
             .background {
                 if hovered {
-                    RoundedRectangle(cornerRadius: min(cornerRadius, 4), style: .continuous)
+                    RoundedRectangle(cornerRadius: min(cornerRadius, 2))
                         .fill(Theme.hover.opacity(0.65))
                         .padding(.horizontal, horizontalInset)
                         .allowsHitTesting(false)
@@ -545,11 +545,11 @@ struct GlassPanel<Content: View>: View {
         .padding(padding)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(
-            RoundedRectangle(cornerRadius: min(radius, 4), style: .continuous)
+            RoundedRectangle(cornerRadius: min(radius, 2))
                 .fill(Theme.surface.opacity(hovering && interactive ? 0.62 : 0.44))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: min(radius, 4), style: .continuous)
+            RoundedRectangle(cornerRadius: min(radius, 2))
                 .strokeBorder(hovering && interactive ? Theme.line2 : Theme.line, lineWidth: 1)
         )
         .onHover { h in
@@ -572,7 +572,7 @@ struct PanelHead<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             Text(title)
-                .font(Theme.Fonts.medium(15))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.slate)
             Spacer(minLength: 4)
             if !meta.isEmpty {
@@ -624,7 +624,7 @@ struct GlassKPI: View {
     }
 }
 
-/// Editorial status indicator / crisp flat 4px tag (`.st` language: color carries meaning).
+/// A status label with a small color marker.
 struct GlassChip: View {
     enum Tone { case neutral, violet, coral, amber, mint }
     var text: String
@@ -637,7 +637,7 @@ struct GlassChip: View {
     private var fg: Color {
         switch tone {
         case .neutral: Theme.muted
-        case .violet: Theme.music
+        case .violet: Theme.accent
         case .coral: Theme.audience
         case .amber: Theme.business
         case .mint: Theme.mint
@@ -646,15 +646,11 @@ struct GlassChip: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(fg).frame(width: 6, height: 6)
+            Rectangle().fill(fg).frame(width: 6, height: 6)
             Text(text)
                 .font(Theme.Fonts.medium(12.5))
                 .foregroundStyle(fg)
         }
-        .padding(.horizontal, 7)
-        .frame(height: 22)
-        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(fg.opacity(0.10)))
-        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(fg.opacity(0.24), lineWidth: 1))
         .fixedSize()
         .accessibilityElement(children: .combine)
     }
@@ -675,7 +671,7 @@ struct ErrorFix: View {
             Text(message).font(Theme.Fonts.body(12)).foregroundStyle(Theme.red)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             Spacer(minLength: 4)
-            if let fix { MiniPillButton(title: fix, action: action) }
+            if let fix { EditorButton(title: fix, action: action) }
         }
     }
 }
@@ -692,207 +688,167 @@ extension NSOpenPanel {
     }
 }
 
-/// Editorial `.btn` / `.btn.primary`: 4px radius, flat neutral panel or full sunset gradient primary.
-struct GlassOrbButton: View {
+struct EditorButtonStyle: ButtonStyle {
+    var primary = false
+    var active = false
+    var warning = false
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let danger = warning || configuration.role == .destructive
+        let highlighted = enabled && (hovering || configuration.isPressed)
+        let shape = RoundedRectangle(cornerRadius: 2)
+        return configuration.label
+            .font(.system(size: primary ? 13 : 12, weight: primary ? .semibold : .medium))
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(danger ? Theme.red : primary ? Theme.accentInk : active ? Theme.accent : Theme.slate)
+            .padding(.horizontal, primary ? 12 : 8)
+            .frame(height: primary ? 32 : 28)
+            .background(shape.fill(primary ? Theme.accent : active ? Theme.accentTint : highlighted ? Theme.hover : Theme.surface2))
+            .overlay(shape.strokeBorder(danger ? Theme.red : active ? Theme.accent : highlighted ? Theme.silver : primary ? .clear : Theme.line2))
+            .contentShape(Rectangle())
+            .opacity(!enabled ? 0.48 : configuration.isPressed ? 0.75 : 1)
+            .onHover { hovering = $0 }
+            .animation(Theme.Motion.micro, value: hovering)
+    }
+}
+
+struct EditorButton: View {
     var title: String
     var systemImage: String? = nil
-    var primary: Bool = false
-    var disabled: Bool = false
+    var primary = false
+    var active = false
+    var warning = false
+    var disabled = false
     var action: () -> Void
-    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 12.5, weight: .medium))
-                }
+            HStack(spacing: 6) {
+                if let systemImage { Image(systemName: systemImage) }
                 Text(title)
-                    .font(Theme.Fonts.medium(13.5))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
             }
-            .foregroundStyle(primary ? Theme.accentInk : Theme.slate)
-            .padding(.horizontal, 14)
-            .frame(height: 36)
-            .background(
-                Capsule()
-                    .fill(
-                        primary
-                            ? AnyShapeStyle(Theme.accent)
-                            : AnyShapeStyle(hovering ? Theme.surface2 : Theme.surface)
-                    )
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        primary ? Color.clear : (hovering ? Theme.line2 : Theme.line),
-                        lineWidth: 1
-                    )
-            )
-
-            .brightness(primary && hovering && !disabled ? 0.05 : 0)
-            .opacity(disabled ? 0.45 : 1)
-            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(EditorButtonStyle(primary: primary, active: active, warning: warning))
         .disabled(disabled)
-        .onHover { h in
-            guard !ScrollActivity.isScrolling else { return }
-            hovering = h
-        }
-    }
-}
-
-/// Compact editorial `.btn.sm`: 4px radius, height 30, crisp hairline border.
-struct MiniPillButton: View {
-    var title: String
-    var active: Bool = false
-    var warning: Bool = false
-    var disabled: Bool = false
-    var action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(Theme.Fonts.medium(12.5))
-                .foregroundStyle(
-                    warning ? Theme.red
-                    : (active ? Theme.accentInk : Theme.slate)
-                )
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(
-                    Capsule().fill(
-                        warning
-                            ? AnyShapeStyle(Theme.red.opacity(hovering ? 0.16 : 0.08))
-                            : (active
-                               ? AnyShapeStyle(Theme.accent)
-                               : AnyShapeStyle(hovering ? Theme.surface2 : Theme.surface))
-                    )
-                )
-                .overlay(
-                    Capsule().strokeBorder(
-                        warning
-                            ? Theme.red.opacity(0.6)
-                            : (active ? Color.clear : (hovering ? Theme.line2 : Theme.line)),
-                        lineWidth: 1
-                    )
-                )
-                .brightness(active && hovering && !disabled ? 0.05 : 0)
-                .opacity(disabled ? 0.45 : 1)
-                .contentShape(Capsule())
-                .fixedSize()
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .animation(Theme.Motion.micro, value: hovering)
         .accessibilityAddTraits(active ? .isSelected : [])
-        .onHover { h in
-            guard !ScrollActivity.isScrolling else { return }
-            hovering = h
-        }
     }
 }
 
-/// Editorial switch matching sunset accent tokens.
-struct GlassSwitch: View {
-    @Binding var isOn: Bool
-    var onChange: ((Bool) -> Void)? = nil
-    @State private var hovering = false
-
-    var body: some View {
-        Button {
-            withAnimation(Theme.Motion.short) { isOn.toggle() }
-            onChange?(isOn)
-        } label: {
-            ZStack(alignment: isOn ? .trailing : .leading) {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isOn ? Theme.accent : Theme.track)  // Syncopate: gradient reserved for Export Reel
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(isOn ? Color.clear : Theme.line2, lineWidth: 1)
-                    )
-                Circle()
-                    .fill(isOn ? Theme.accentInk : Theme.slate)
-                    .frame(width: 16, height: 16)
-                    .padding(3)
-            }
-            .frame(width: 40, height: 22)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(.isToggle)
-        .accessibilityValue(isOn ? "On" : "Off")
-        .onHover { hovering = $0 }
-    }
-}
-
-/// Architectural segmented control (`.seg`): 4px radius, 1px hairline dividers, active solid `--ink` fill + `--panel` text.
-struct GlassSegmentBar<T: Hashable>: View {
+struct EditorSegments<T: Hashable>: View {
     var options: [(T, String)]
     @Binding var selection: T
-    @State private var hoveredTab: T?
-    @Namespace private var thumb
+    @State private var hovered: T?
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(Array(options.enumerated()), id: \.element.0) { idx, item in
-                let val = item.0
-                let label = item.1
-                let isOn = selection == val
-                let isHov = hoveredTab == val
+            ForEach(options, id: \.0) { value, label in
+                let selected = selection == value
                 Button {
-                    withAnimation(Theme.Motion.micro) { selection = val }
+                    withAnimation(Theme.Motion.micro) { selection = value }
                 } label: {
-                    let parts = Self.split(label)
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(parts.name)
-                            .font(Theme.Fonts.medium(12.5))
-                        if let count = parts.count {
-                            Text(count)
-                                .font(Theme.Fonts.mono(11))
-                                .opacity(isOn ? 0.72 : 0.65)
+                    Text(label)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .foregroundStyle(selected ? Theme.accent : hovered == value ? Theme.slate : Theme.muted)
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(selected ? Theme.accentTint : hovered == value ? Theme.hover : Theme.surface3)
+                        .overlay(alignment: .bottom) {
+                            if selected { Rectangle().fill(Theme.accent).frame(height: 2) }
                         }
-                    }
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundStyle(isOn || isHov ? Theme.slate : Theme.muted)
-                    .padding(.horizontal, 12)
-                    .frame(height: 26)
-                    .background {
-                        if isOn {
-                            Rectangle().fill(Theme.accentTint).matchedGeometryEffect(id: "thumb", in: thumb)
-                        } else if isHov {
-                            Capsule().fill(Theme.hover.opacity(0.6))
-                        }
-                    }
-                    .contentShape(Capsule())
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(isOn ? .isSelected : [])
-                .onHover { h in
-                    guard !ScrollActivity.isScrolling else { return }
-                    if h { hoveredTab = val } else if hoveredTab == val { hoveredTab = nil }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .onHover { inside in
+                    if inside { hovered = value } else if hovered == value { hovered = nil }
                 }
             }
         }
-        .padding(2)
-        .animation(Theme.Motion.micro, value: hoveredTab)
-        .background(Capsule().fill(Theme.surface3.gradient))
-        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
-        .accessibilityElement(children: .contain)  // callers name the group with .accessibilityLabel
+        .border(Theme.line)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Flat square pop-up menu; replaces `Picker(.menu)`, which macOS draws as a capsule.
+struct EditorPicker<T: Hashable, Content: View>: View {
+    var label: String
+    var title: String
+    @Binding var selection: T
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        Menu {
+            Picker(label, selection: $selection) { content }.pickerStyle(.inline).labelsHidden()
+        } label: {
+            Text(title).font(.system(size: 12, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface2))
+        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.line2))
+        .accessibilityLabel(label)
+        .accessibilityValue(title)
+    }
+}
+
+/// Hairline track with a square thumb; replaces the capsule-knob system `Slider`.
+struct EditorSlider: View {
+    @Binding var value: Double
+    var range: ClosedRange<Double>
+    var onEditingChanged: (Bool) -> Void = { _ in }
+    @Environment(\.isEnabled) private var enabled
+    @State private var dragging = false
+
+    init(value: Binding<Double>, in range: ClosedRange<Double>, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+        _value = value
+        self.range = range
+        self.onEditingChanged = onEditingChanged
     }
 
-    private static func split(_ label: String) -> (name: String, count: String?) {
-        guard label.hasSuffix(")"), let open = label.lastIndex(of: "(") else { return (label, nil) }
-        let inner = label[label.index(after: open)..<label.index(before: label.endIndex)]
-        guard !inner.isEmpty, inner.allSatisfy(\.isNumber) else { return (label, nil) }
-        return (label[..<open].trimmingCharacters(in: .whitespaces), String(inner))
+    var body: some View {
+        GeometryReader { g in
+            let span = range.upperBound - range.lowerBound
+            let f = span > 0 ? (min(max(value, range.lowerBound), range.upperBound) - range.lowerBound) / span : 0
+            let thumb: CGFloat = 8
+            let x = f * (g.size.width - thumb)
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Theme.line2).frame(height: 2)
+                Rectangle().fill(Theme.accent).frame(width: x + thumb / 2, height: 2)
+                Rectangle().fill(dragging ? Theme.accent : Theme.slate)
+                    .frame(width: thumb, height: 14)
+                    .offset(x: x)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { d in
+                    if !dragging { dragging = true; onEditingChanged(true) }
+                    let t = min(max((d.location.x - thumb / 2) / max(g.size.width - thumb, 1), 0), 1)
+                    value = range.lowerBound + t * span
+                }
+                .onEnded { _ in dragging = false; onEditingChanged(false) })
+        }
+        .frame(minWidth: 60, minHeight: 18, maxHeight: 18)
+        .opacity(enabled ? 1 : 0.4)
+        .accessibilityRepresentation { Slider(value: $value, in: range, onEditingChanged: onEditingChanged) }
     }
+}
 
+extension View {
+    func editorInput() -> some View {
+        textFieldStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Theme.surface3)
+            .border(Theme.line2)
+    }
 }
 
 /// Segmented 20-cell progress meter (`.cells`) or flat comparison bar (`.bar`).
@@ -909,7 +865,7 @@ struct GlassBar: View {
     private var activeColor: Color {
         if let fillColor { return fillColor }
         return switch tone {
-        case .violet: Theme.music
+        case .violet: Theme.accent
         case .coral: Theme.audience
         case .steel: Theme.faint
         case .amber: Theme.business
@@ -960,7 +916,7 @@ struct EditorialTabBar<T: Hashable>: View {
     @Namespace private var underline
 
     var body: some View {
-        HStack(spacing: 28) {
+        HStack(spacing: 24) {
             ForEach(options, id: \.0) { val, label in
                 let isOn = selection == val
                 let isHov = hovered == val
@@ -969,14 +925,14 @@ struct EditorialTabBar<T: Hashable>: View {
                 } label: {
                     VStack(spacing: 0) {
                         Text(label)
-                            .font(isOn ? Theme.Fonts.medium(15) : Theme.Fonts.body(15))
+                            .font(.system(size: 13, weight: .medium))
                             .fixedSize()
-                            .foregroundStyle(isOn || isHov ? Theme.slate : Theme.muted)
+                            .foregroundStyle(isOn ? accent : isHov ? Theme.slate : Theme.muted)
                             .frame(height: 38)
                         Color.clear.frame(height: 3)
                             .overlay {
                                 if isOn {
-                                    Capsule().fill(accent).matchedGeometryEffect(id: "selection", in: underline)
+                                    Rectangle().fill(accent).matchedGeometryEffect(id: "selection", in: underline)
                                 }
                             }
                     }
@@ -1022,10 +978,10 @@ struct EditorialCheckbox: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                RoundedRectangle(cornerRadius: 2)
                     .fill(checked ? Theme.accent : Color.clear)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        RoundedRectangle(cornerRadius: 2)
                             .strokeBorder(checked ? Theme.accent : Theme.muted, lineWidth: 1.5)
                     )
                 if checked {
@@ -1126,7 +1082,7 @@ struct GlassScreenHeader<Trailing: View>: View {
     }
 }
 
-/// Editorial text input (`.field input`: 4px radius, height 36, `--raise` fill, `--hair` border).
+/// Labeled input with a visible focus border.
 struct GlassField: View {
     var label: String
     var placeholder: String = ""
@@ -1149,8 +1105,8 @@ struct GlassField: View {
                 .focused($focused)
                 .padding(.horizontal, 12)
                 .frame(height: 36)
-                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.surface2))
-                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(
+                .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface3))
+                .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(
                     focused ? Theme.accent : (hovering ? Theme.line2 : Theme.line),
                     lineWidth: 1
                 ))
@@ -1395,7 +1351,7 @@ struct CachedThumbImage: View {
     var url: URL
     var width: CGFloat
     var height: CGFloat
-    var cornerRadius: CGFloat = 6
+    var cornerRadius: CGFloat = 2
 
     @State private var loaded: NSImage?
 
@@ -1412,7 +1368,7 @@ struct CachedThumbImage: View {
             }
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: min(cornerRadius, 2)))
         .accessibilityHidden(true)  // thumbnails always sit next to the clip name
         .task(id: cacheKey) {
             if ThumbImageCache.cached(key: cacheKey) != nil { return }

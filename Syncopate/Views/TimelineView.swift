@@ -23,7 +23,7 @@ struct TimelineView: View {
                     .foregroundStyle(Theme.muted)
                     .padding(.leading, 16)
                     .frame(maxWidth: .infinity, alignment: .leading).frame(height: rulerHeight)
-                    .background(Theme.surface2.opacity(0.6))
+                    .background(Theme.surface2)
                 ForEach(lanes, id: \.id) { lane in
                     HStack(spacing: 8) {
                         Text(lane.id).font(Theme.Fonts.mono(12, weight: .medium)).foregroundStyle(Theme.slate)
@@ -153,15 +153,15 @@ struct TimelineView: View {
                     Rectangle().fill(.black.opacity(0.55)).frame(width: x(clip.edit.trimIn))
                     Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, width - x(clip.trimOut)))
                         .offset(x: x(clip.trimOut))
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(Theme.violet, lineWidth: 2)
+                    RoundedRectangle(cornerRadius: 2)
+                        .strokeBorder(Theme.accent, lineWidth: 2)
                         .frame(width: max(12, x(clip.trimOut) - x(clip.edit.trimIn)))
                         .offset(x: x(clip.edit.trimIn))
                         .allowsHitTesting(false)
                     trimHandle(clip, edge: .leading, x: x(clip.edit.trimIn), width: width, duration: duration)
                     trimHandle(clip, edge: .trailing, x: x(clip.trimOut) - 10, width: width, duration: duration)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 2))
                 .padding(.vertical, 6)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(clip.name), \(Timecode.short(clip.edit.trimIn))–\(Timecode.short(clip.trimOut))")
@@ -215,9 +215,9 @@ struct TimelineView: View {
     }
 
     private func trimHandle(_ clip: Clip, edge: HorizontalEdge, x: CGFloat, width: CGFloat, duration: Double) -> some View {
-        RoundedRectangle(cornerRadius: 3, style: .continuous)
-            .fill(Theme.violet)
-            .overlay(Capsule().fill(.white.opacity(0.85)).frame(width: 2, height: 14))
+        RoundedRectangle(cornerRadius: 2)
+            .fill(Theme.accent)
+            .overlay(Rectangle().fill(Theme.accentInk).frame(width: 2, height: 14))
             .frame(width: 10)
             .offset(x: x)
             .onHover { inside in inside ? NSCursor.resizeLeftRight.push() : NSCursor.pop() }
@@ -267,13 +267,13 @@ private struct CaptionBlock: View {
             edge(.right)
         }
         .frame(width: w, height: 22)
-        .background(RoundedRectangle(cornerRadius: 3).fill(live ? Theme.accent.opacity(0.35) : Theme.accentTint))
-        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.accent.opacity(editing == line.id ? 1 : 0.45)))
-        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .background(RoundedRectangle(cornerRadius: 2).fill(live ? Theme.accent.opacity(0.35) : Theme.accentTint))
+        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.accent.opacity(editing == line.id ? 1 : 0.45)))
+        .clipShape(RoundedRectangle(cornerRadius: 2))
         .offset(x: x(line.start))
         .popover(isPresented: Binding(get: { editing == line.id }, set: { if !$0 { editing = nil } }), arrowEdge: .top) {
             TextField("Caption", text: $draft)
-                .textFieldStyle(.roundedBorder).frame(width: 260).padding(10)
+                .editorInput().frame(width: 260).padding(10)
                 .onAppear { draft = line.text; playback.typing = true }
                 .onDisappear { playback.typing = false }
                 .onSubmit { editing = nil }
@@ -364,9 +364,9 @@ private struct SyncFXBlock: View {
             edge(.right)
         }
         .frame(width: w, height: 22)
-        .background(RoundedRectangle(cornerRadius: 3).fill(Theme.amber.opacity(live ? 0.5 : 0.28)))
-        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.amber.opacity(live ? 1 : 0.7), lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .background(RoundedRectangle(cornerRadius: 2).fill(Theme.amber.opacity(live ? 0.5 : 0.28)))
+        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.amber.opacity(live ? 1 : 0.7), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 2))
         .offset(x: x(item.start))
         .contextMenu {
             Button("Stretch to Full Clip") {
@@ -536,8 +536,8 @@ private struct LockBadge: View {
         .font(Theme.Fonts.mono(11.5, weight: .medium))
         .foregroundStyle(free ? Theme.accent : linked ? Theme.mint : Theme.muted)
         .padding(.horizontal, 8).frame(height: 22)
-        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.surface2.opacity(0.9)))
-        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(free ? Theme.accent.opacity(0.35) : linked ? Theme.mint.opacity(0.35) : Theme.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface2))
+        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(free ? Theme.accent.opacity(0.35) : linked ? Theme.mint.opacity(0.35) : Theme.line, lineWidth: 1))
         .accessibilityElement(children: .combine)
         .help(free ? "Free position" : linked ? "Sync offset" : "Unlinked")
         .onChange(of: clip.analysis?.offset, initial: true) { _, offset in
@@ -616,7 +616,7 @@ struct Playhead: View {
                 .foregroundStyle(Theme.accentInk)
                 .padding(.horizontal, 7)
                 .frame(height: 18)
-                .background(Capsule().fill(Theme.accent))
+                .background(Rectangle().fill(Theme.accent))
                 .fixedSize()
                 .offset(x: max(0, 28 - x))  // shortcut: assumes a ~56 pt flag; fine until timecodes pass 9:59
             Rectangle().fill(Theme.accent).frame(width: 2)

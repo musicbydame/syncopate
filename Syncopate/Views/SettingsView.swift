@@ -47,10 +47,10 @@ struct SettingsView: View {
                     } label: {
                         Label(item.rawValue, systemImage: symbol(item))
                             .font(Theme.Fonts.medium(13))
-                            .foregroundStyle(tab == item ? Theme.slate : Theme.muted)
+                            .foregroundStyle(tab == item ? Theme.accent : Theme.muted)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(tab == item ? Theme.accentTint : .clear))
+                            .background(RoundedRectangle(cornerRadius: 2).fill(tab == item ? Theme.accentTint : .clear))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -102,7 +102,7 @@ struct SettingsView: View {
     @ViewBuilder private var folders: some View {
         folderRow("Watched Drop Folder", $watchFolder)
         labeled("Cine3 renders") {
-            MiniPillButton(title: "Connect Workspace…") { connectWorkspace() }
+            EditorButton(title: "Connect Workspace…") { connectWorkspace() }
         }
         folderRow("Audio files folder", $mastersFolder)
         folderRow("Proxy & thumbnail cache", $proxyCache)
@@ -116,10 +116,10 @@ struct SettingsView: View {
         slider("Studio camera-mic blend", $studioBlend, 0...0.5, format: { "\(Int($0 * 100))%" })
         slider("Live DJ room blend (250 Hz HPF)", $clubBlend, 0...0.5, format: { "\(Int($0 * 100))%" })
         labeled("Loudness") {
-            GlassSegmentBar(options: [("-14", "-14 LUFS"), ("-12", "-12 LUFS"), ("raw", "Raw")], selection: $targetLUFS)
+            EditorSegments(options: [("-14", "-14 LUFS"), ("-12", "-12 LUFS"), ("raw", "Raw")], selection: $targetLUFS)
         }
         labeled("True-peak ceiling") {
-            GlassSegmentBar(options: [(-1.0, "-1.0 dBTP"), (-1.5, "-1.5 dBTP")], selection: $truePeak)
+            EditorSegments(options: [(-1.0, "-1.0 dBTP"), (-1.5, "-1.5 dBTP")], selection: $truePeak)
         }
     }
 
@@ -143,24 +143,23 @@ struct SettingsView: View {
 
     @ViewBuilder private var captions: some View {
         labeled("Whisper model") {
-            GlassSegmentBar(options: Transcriber.models.map { ($0.id, $0.title) }, selection: $whisperModel)
+            EditorSegments(options: Transcriber.models.map { ($0.id, $0.title) }, selection: $whisperModel)
         }
         if #available(macOS 26, *) {
             Text("Apple Speech runs first. If it fails or finds no words, Syncopate retries with the selected Whisper model when installed.")
                 .font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
         }
         labeled("Default preset") {
-            Picker("", selection: $captionPreset) {
+            EditorPicker(label: "Default preset", title: CaptionStyle(rawValue: captionPreset)?.title ?? captionPreset, selection: $captionPreset) {
                 ForEach(CaptionStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
             }
-            .labelsHidden().frame(width: 220)
         }
         GlassField(label: "Producer dictionary (comma-separated)", text: $dictionary)
     }
 
     @ViewBuilder private var hooks: some View {
         labeled("Hook engine") {
-            GlassSegmentBar(options: [("claude", "Claude CLI"), ("api", "API"), ("offline", "Offline")], selection: $hookEngine)
+            EditorSegments(options: [("claude", "Claude CLI"), ("api", "API"), ("offline", "Offline")], selection: $hookEngine)
         }
         GlassField(label: "Voice snapshot.json (optional)", text: $snapshotPath)
         GlassField(label: "Voice rules", placeholder: "e.g. no emojis, lowercase, under 8 words", text: $voiceRules)
@@ -168,18 +167,18 @@ struct SettingsView: View {
 
     @ViewBuilder private var appearance: some View {
         labeled("Theme") {
-            GlassSegmentBar(options: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selection: Binding(get: { colorScheme }, set: { new in
+            EditorSegments(options: [("system", "System"), ("light", "Light"), ("dark", "Dark")], selection: Binding(get: { colorScheme }, set: { new in
                 guard new != colorScheme else { return }
                 ThemeReveal.run() // snapshot old colours before SwiftUI redraws
                 colorScheme = new
             }))
         }
         labeled("Default safe zones") {
-            GlassSegmentBar(options: [("ig", "IG Reels"), ("tiktok", "TikTok"), ("both", "Both"), ("off", "Off")], selection: $safeZones)
+            EditorSegments(options: [("ig", "IG Reels"), ("tiktok", "TikTok"), ("both", "Both"), ("off", "Off")], selection: $safeZones)
         }
         toggle("Haptic tick on beat / drop snap", $hapticSnap)
         labeled("Diagnostics") {
-            MiniPillButton(title: copiedDiagnostics ? "Copied" : "Copy diagnostics") {
+            EditorButton(title: copiedDiagnostics ? "Copied" : "Copy diagnostics") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(Self.diagnostics(), forType: .string)
                 copiedDiagnostics = true
@@ -225,13 +224,13 @@ struct SettingsView: View {
     }
 
     private func toggle(_ label: String, _ isOn: Binding<Bool>) -> some View {
-        labeled(label) { GlassSwitch(isOn: isOn).accessibilityLabel(label) }
+        labeled(label) { Toggle(label, isOn: isOn).toggleStyle(.checkbox).labelsHidden().accessibilityLabel(label) }
     }
 
     private func slider(_ label: String, _ value: Binding<Double>, _ range: ClosedRange<Double>,
                         format: @escaping (Double) -> String) -> some View {
         labeled(label) {
-            Slider(value: value, in: range).frame(width: 180).tint(Theme.accent)
+            EditorSlider(value: value, in: range).frame(width: 180).tint(Theme.accent)
                 .accessibilityLabel(label).accessibilityValue(format(value.wrappedValue))
             Text(format(value.wrappedValue)).font(Theme.Fonts.mono(12.5)).foregroundStyle(Theme.muted)
                 .frame(width: 44, alignment: .trailing).accessibilityHidden(true)
@@ -244,7 +243,7 @@ struct SettingsView: View {
             Text((missing ? "Missing · " : "") + (path.wrappedValue as NSString).abbreviatingWithTildeInPath)
                 .font(Theme.Fonts.body(12.5)).foregroundStyle(missing ? Theme.red : Theme.muted)
                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 260, alignment: .trailing)
-            MiniPillButton(title: "Choose…") {
+            EditorButton(title: "Choose…") {
                 if let p = NSOpenPanel.folder(at: path.wrappedValue) { path.wrappedValue = p }
             }
         }
@@ -271,7 +270,7 @@ struct AgentCLIControls: View {
             Toggle("Allow agent CLI connection", isOn: $enabled)
             if enabled {
                 TextField("Instructions for the agent", text: $prompt)
-                    .textFieldStyle(.roundedBorder)
+                    .editorInput()
                 ForEach(detected, id: \.self) { url in
                     HStack {
                         Button("Send to " + (url.lastPathComponent == "agy" ? "Antigravity" : url.lastPathComponent)) {
@@ -313,6 +312,7 @@ struct AgentCLIControls: View {
                 if let error { error }
             }
         }
+        .buttonStyle(EditorButtonStyle())
         .onAppear { refresh() }
         .onChange(of: enabled) { _, value in
             if !value { session.stop() }

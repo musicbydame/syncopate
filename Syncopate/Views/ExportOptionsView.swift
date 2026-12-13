@@ -15,7 +15,7 @@ struct ExportButton: View {
     @State private var error: String?
 
     var body: some View {
-        GlassOrbButton(title: progress.map { "Exporting \(Int($0 * 100))%" } ?? "Export",
+        EditorButton(title: progress.map { "Exporting \(Int($0 * 100))%" } ?? "Export",
                        systemImage: "square.and.arrow.up", primary: true, disabled: disabled || progress != nil) { open = true }
             .keyboardShortcut("e", modifiers: .command)
             .help("Export (⌘E)")
@@ -31,26 +31,24 @@ struct ExportButton: View {
             PanelHead("Export") { GlassChip(landscape ? "16:9" : "9:16", tone: .violet) }
             Divider()
             row("Resolution") {
-                Picker("", selection: $settings.resolution) {
+                EditorPicker(label: "Resolution", title: ExportSettings.resolutions.first { $0.0 == settings.resolution }?.1 ?? "", selection: $settings.resolution) {
                     ForEach(ExportSettings.resolutions, id: \.0) { Text($0.1).tag($0.0) }
                 }
             }
             row("Frame rate") {
-                Picker("", selection: $settings.fps) {
+                EditorPicker(label: "Frame rate", title: "\(settings.fps) fps", selection: $settings.fps) {
                     ForEach(ExportSettings.rates, id: \.self) { Text("\($0) fps").tag($0) }
                 }
             }
             row("Codec") {
-                Picker("", selection: $settings.codec) {
+                EditorPicker(label: "Codec", title: settings.codec.rawValue, selection: $settings.codec) {
                     ForEach(ExportSettings.Codec.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
             }
             if settings.codec != .prores {
                 row("Quality") {
-                    Picker("", selection: $settings.quality) {
-                        ForEach(ExportSettings.Quality.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
+                    EditorSegments(options: ExportSettings.Quality.allCases.map { ($0, $0.rawValue) },
+                                   selection: $settings.quality)
                 }
             }
             let size = settings.size(landscape: landscape)
@@ -58,16 +56,14 @@ struct ExportButton: View {
                 .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
             HStack {
                 Spacer()
-                Button("Cancel") { open = false }.keyboardShortcut(.cancelAction)
-                Button("Export") { export() }.keyboardShortcut(.defaultAction)
+                EditorButton(title: "Cancel") { open = false }.keyboardShortcut(.cancelAction)
+                EditorButton(title: "Export", primary: true) { export() }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(18)
         .frame(width: 372)
         .background(Theme.surface)
         .animation(Theme.Motion.short, value: settings.codec)
-        .pickerStyle(.menu)
-        .labelsHidden()
     }
 
     private func row<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {

@@ -71,7 +71,7 @@ struct RootView: View {
         HStack(alignment: .top, spacing: 4) {
             VStack(alignment: .leading, spacing: 18) {
                 PanelHead("Rough cut") {
-                    SettingsLink { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
+                    SettingsLink { Image(systemName: "gearshape") }.buttonStyle(.plain).accessibilityLabel("Settings")
                 }
                 Divider()
                 Label("Cine3 workspace", systemImage: "folder")
@@ -79,17 +79,17 @@ struct RootView: View {
                 Text(workspace.isEmpty ? "Choose a folder containing raws/." : workspace)
                     .font(Theme.Fonts.mono(12)).foregroundStyle(Theme.muted)
                     .textSelection(.enabled)
-                MiniPillButton(title: "Choose folder…") { chooseWorkspace() }
+                EditorButton(title: "Choose folder…") { chooseWorkspace() }
                 Divider()
                 Text("Append up to three seconds from the middle of each video in raws/, in filename order.")
                     .font(Theme.Fonts.body(14)).foregroundStyle(Theme.muted)
-                GlassOrbButton(title: "Build Rough Cut", systemImage: "scissors", primary: true,
+                EditorButton(title: "Build Rough Cut", systemImage: "scissors", primary: true,
                                disabled: workspace.isEmpty || editor.buildingCut) { buildCut() }
                 if editor.buildingCut { ProgressView() }
                 if let message = editor.cutStatus {
                     if !editor.cutFailed {
                         Text(message)
-                        MiniPillButton(title: "Open Editor") { withAnimation(Theme.Motion.short) { mode = .editor } }
+                        EditorButton(title: "Open Editor") { withAnimation(Theme.Motion.short) { mode = .editor } }
                     } else if FileManager.default.fileExists(atPath: workspace + "/raws") {
                         ErrorFix(message, fix: "Show in Finder") {
                             NSWorkspace.shared.open(URL(fileURLWithPath: workspace + "/raws", isDirectory: true))
@@ -143,7 +143,7 @@ private struct TopBar: View {
         HStack(spacing: 14) {
             Wordmark()
             Rectangle().fill(Theme.line2).frame(width: 1, height: 24)
-            GlassSegmentBar(options: [(RootView.Mode.sync, "Sync"), (RootView.Mode.editor, "Editor"), (.autoEditor, "Auto Editor")], selection: $mode)
+            EditorSegments(options: [(RootView.Mode.sync, "Sync"), (RootView.Mode.editor, "Editor"), (.autoEditor, "Auto Editor")], selection: $mode)
                 .accessibilityLabel("Workspace")
                 .help("Workspace (⇧⌘E)")
             Button("") { withAnimation(Theme.Motion.short) { mode = mode == .sync ? .editor : .sync } }
@@ -158,7 +158,7 @@ private struct TopBar: View {
                     Image(systemName: "sidebar.left").font(.system(size: 14, weight: .medium))
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(railOpen ? Theme.slate : Theme.muted)
+                .foregroundStyle(railOpen ? Theme.accent : Theme.muted)
                 .keyboardShortcut("0", modifiers: .command)
                 .iconLabel(mode == .sync ? "Drop Queue" : "Media", key: "⌘0")
                 .accessibilityValue(railOpen ? "Shown" : "Hidden")
@@ -168,7 +168,7 @@ private struct TopBar: View {
                     Image(systemName: "sidebar.right").font(.system(size: 14, weight: .medium))
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(inspectorOpen ? Theme.slate : Theme.muted)
+                .foregroundStyle(inspectorOpen ? Theme.accent : Theme.muted)
                 .keyboardShortcut("9", modifiers: .command)
                 .iconLabel("Inspector", key: "⌘9")
                 .accessibilityValue(inspectorOpen ? "Shown" : "Hidden")
@@ -190,8 +190,8 @@ private struct TopBar: View {
                         .font(Theme.Fonts.mono(13, weight: .medium))
                         .foregroundStyle(Theme.slate)
                         .padding(.horizontal, 10).frame(height: 28)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.surface))
-                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface))
+                        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.line, lineWidth: 1))
                         .contentTransition(.numericText())
                         .transition(.opacity)
                 }
@@ -204,7 +204,7 @@ private struct TopBar: View {
                 }
             } else if mode == .editor {
                 Rectangle().fill(Theme.line2).frame(width: 1, height: 20)
-                GlassSegmentBar(options: [(false, "9:16"), (true, "16:9")], selection: Binding(
+                EditorSegments(options: [(false, "9:16"), (true, "16:9")], selection: Binding(
                     get: { editor.project.landscape }, set: { editor.setLandscape($0) }))
                     .accessibilityLabel("Canvas aspect")
                     .help("Canvas aspect")

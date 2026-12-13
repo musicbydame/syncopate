@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Left zone: the Drop Queue as a 2-column media grid with status pills.
+/// Left zone: the Drop Queue as a 2-column media grid with status labels.
 struct QueueRail: View {
     @Environment(DropQueue.self) private var queue
     @AppStorage(Prefs.watchFolder) private var watchFolder = Prefs.defaultWatchFolder
@@ -29,7 +29,7 @@ struct QueueRail: View {
 
             HStack(spacing: 6) {
                 Image(systemName: "folder").font(.system(size: 11)).accessibilityHidden(true)
-                Text(queue.folder?.lastPathComponent ?? "—")
+                Text(queue.folder?.lastPathComponent ?? "Drop Folder").lineLimit(1).truncationMode(.middle)
                 Text("\(queue.clips.count) items").foregroundStyle(Theme.faint).monospacedDigit()
             }
             .font(Theme.Fonts.body(12.5))
@@ -90,7 +90,7 @@ struct QueueRail: View {
                     if let p = NSOpenPanel.folder(at: Prefs.home) { watchFolder = p }
                 }
             }
-            GlassOrbButton(title: "Add Video…", systemImage: "plus") { queue.pickFiles() }
+            EditorButton(title: "Add Video…", systemImage: "plus") { queue.pickFiles() }
         }
         .padding(16)
     }
@@ -108,9 +108,9 @@ private struct MediaTile: View {
                 .overlay {
                     GeometryReader { g in
                         if let thumb = clip.thumb {
-                            CachedThumbImage(url: thumb, width: g.size.width, height: g.size.height, cornerRadius: 6)
+                            CachedThumbImage(url: thumb, width: g.size.width, height: g.size.height, cornerRadius: 2)
                         } else {
-                            RoundedRectangle(cornerRadius: 6).fill(Theme.track)
+                            RoundedRectangle(cornerRadius: 2).fill(Theme.track)
                                 .overlay(ProgressView().controlSize(.small))
                         }
                     }
@@ -120,30 +120,22 @@ private struct MediaTile: View {
                         .font(Theme.Fonts.mono(11.5, weight: .medium))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 3)
-                        .background(Capsule().fill(.black.opacity(0.55)))
+                        .background(Rectangle().fill(.black))
                         .padding(6)
                 }
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(selected ? Theme.violet : (hovering ? Theme.line2 : Theme.line),
+                    RoundedRectangle(cornerRadius: 2)
+                        .strokeBorder(selected ? Theme.accent : (hovering ? Theme.silver : Theme.line),
                                       lineWidth: selected ? 2 : 1)
                 )
-                .overlay {
-                    if hovering {
-                        DitherWavesOverlay(palette: .music, intensity: 0.25, cornerRadius: 6, speed: 0.4)
-                            .opacity(0.35)
-                            .transition(.opacity)
-                    }
-                }
-                .scaleEffect(hovering && !selected ? 1.015 : 1)
                 .animation(Theme.Motion.micro, value: hovering)
 
             Text(clip.url.lastPathComponent)
                 .font(Theme.Fonts.body(12.5))
-                .foregroundStyle(selected ? Theme.slate : Theme.silver)
+                .foregroundStyle(selected ? Theme.accent : Theme.silver)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            StatusPill(status: clip.status)
+            ClipStatus(status: clip.status)
         }
         .contentShape(Rectangle())
         .onHover { h in if !ScrollActivity.isScrolling || !h { hovering = h } }
@@ -153,7 +145,7 @@ private struct MediaTile: View {
     }
 }
 
-struct StatusPill: View {
+struct ClipStatus: View {
     var status: Clip.Status
 
     var body: some View {

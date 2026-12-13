@@ -49,9 +49,9 @@ struct InspectorView: View {
         if let clip = queue.selected {
             HStack(spacing: 14) {
                 if let thumb = clip.thumb {
-                    CachedThumbImage(url: thumb, width: 54, height: 72, cornerRadius: 4)
+                    CachedThumbImage(url: thumb, width: 54, height: 72, cornerRadius: 2)
                 } else {
-                    RoundedRectangle(cornerRadius: 4).fill(Theme.track).frame(width: 54, height: 72)
+                    RoundedRectangle(cornerRadius: 2).fill(Theme.track).frame(width: 54, height: 72)
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(clip.url.lastPathComponent)
@@ -88,7 +88,7 @@ struct InspectorView: View {
     }
 }
 
-/// One-click presets as wrapping pills; the one matching the current values is lit. Reel and Editor inspectors.
+/// One-click presets as wrapping buttons with the current preset highlighted. Reel and Editor inspectors.
 struct PresetChips: View {
     var isOn: (Preset) -> Bool
     var apply: (Preset) -> Void
@@ -96,7 +96,7 @@ struct PresetChips: View {
     var body: some View {
         FlowHStack(spacing: 6) {
             ForEach(Preset.all, id: \.self) { p in
-                MiniPillButton(title: p.name, active: isOn(p)) { withAnimation(Theme.Motion.short) { apply(p) } }
+                EditorButton(title: p.name, active: isOn(p)) { withAnimation(Theme.Motion.short) { apply(p) } }
             }
         }
         .accessibilityElement(children: .contain)

@@ -47,14 +47,14 @@ struct FXInspectorView: View {
             if !edit.fxClips.isEmpty || !edit.fx.isEmpty {
                 HStack {
                     Spacer()
-                    MiniPillButton(title: "Clear all", warning: true) {
+                    EditorButton(title: "Clear all", warning: true) {
                         queue.updateEdit(clip.id) { $0.fxClips = []; $0.fx = [] }
                     }
                 }
             }
             HStack(spacing: 10) {
                 Text("Intensity").font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
-                Slider(value: Binding(
+                EditorSlider(value: Binding(
                     get: { edit.fxIntensity },
                     set: { v in queue.updateEdit(clip.id, persist: false) { $0.fxIntensity = v } }),
                        in: 0.25...1.5) { editing in if !editing { queue.updateEdit(clip.id) { _ in } } }
@@ -66,15 +66,15 @@ struct FXInspectorView: View {
             HStack {
                 Text("Rate").font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
                 Spacer()
-                GlassSegmentBar(options: [(0.5, "½×"), (1.0, "1×"), (2.0, "2×")], selection: Binding(
+                EditorSegments(options: [(0.5, "½×"), (1.0, "1×"), (2.0, "2×")], selection: Binding(
                     get: { edit.fxSpeed },
                     set: { v in queue.updateEdit(clip.id) { $0.fxSpeed = v } }))
                     .accessibilityLabel("Rate")
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.surface2))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line))
+        .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface2))
+        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.line))
     }
 
     private var activeList: some View {
@@ -100,7 +100,7 @@ struct FXInspectorView: View {
                     .buttonStyle(.plain).iconLabel("Remove \(item.fx.title)")
                 }
                 .padding(.horizontal, 8).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.surface2))
+                .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface2))
             }
         }
     }
@@ -133,16 +133,16 @@ struct FXPreviewTile: View {
                     if count > 0 {
                         Text("×\(count)")
                             .font(Theme.Fonts.mono(10, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.accentInk)
                             .padding(.horizontal, 5).padding(.vertical, 2)
-                            .background(Capsule().fill(Theme.accent))
+                            .background(Rectangle().fill(Theme.accent))
                             .padding(5)
                     }
                 }
                 .frame(height: 66)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(hovering ? Theme.accent : (count > 0 ? Theme.violet : Theme.line), lineWidth: hovering || count > 0 ? 1.5 : 1))
+                .clipShape(RoundedRectangle(cornerRadius: 2))
+                .overlay(RoundedRectangle(cornerRadius: 2)
+                    .strokeBorder(count > 0 ? Theme.accent : (hovering ? Theme.silver : Theme.line), lineWidth: hovering || count > 0 ? 1.5 : 1))
                 Text(fx.title)
                     .font(Theme.Fonts.medium(11.5))
                     .foregroundStyle(hovering ? Theme.slate : Theme.silver)
