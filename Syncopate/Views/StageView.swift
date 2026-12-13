@@ -34,7 +34,7 @@ struct StageView: View {
 
     private var transport: some View {
         let clip = queue.selected
-        return HStack(spacing: 22) {
+        return HStack(spacing: 12) {
             HStack(spacing: 14) {
                 Button {
                     let order = ["off", "ig", "tiktok", "both"]
@@ -54,7 +54,7 @@ struct StageView: View {
                     .foregroundStyle(Theme.muted)
                     .iconLabel("Phone check")
             }
-            .frame(width: 170, alignment: .leading)
+            .layoutPriority(1)
             Spacer()
             Button { playback.seek(0) } label: { Image(systemName: "backward.end.fill") }
                 .iconLabel("Back to in-point")
@@ -69,9 +69,10 @@ struct StageView: View {
             HStack(spacing: 10) {
                 Text(Timecode.smpte(clip == nil ? nil : playback.time, fps: clip?.fps))
                     .foregroundStyle(Theme.slate)
-                Rectangle().fill(Theme.line2).frame(width: 1, height: 14)
-                Text(Timecode.smpte(clip?.duration, fps: clip?.fps))
-                    .foregroundStyle(Theme.muted)
+                ViewThatFits(in: .horizontal) {
+                    Text("/ " + Timecode.smpte(clip?.duration, fps: clip?.fps)).foregroundStyle(Theme.muted)
+                    Color.clear.frame(width: 0, height: 0)
+                }
             }
             .font(Theme.Fonts.mono(13, weight: .medium))
             .accessibilityElement(children: .combine)
@@ -79,11 +80,11 @@ struct StageView: View {
             .accessibilityValue("\(Timecode.smpte(clip == nil ? nil : playback.time, fps: clip?.fps)) of \(Timecode.smpte(clip?.duration, fps: clip?.fps))")
             Spacer()
             HStack(spacing: 8) {
-                flag("Loop", on: playback.looping).help("Loop hook (L)")
-                flag("Cam", on: playback.monitor == .camera).help("Camera audio (M)")
-                flag("FX off", on: playback.fxBypass).help("FX bypass (F)")
+                toggle("repeat", "Loop hook (L)", playback.looping, playback.toggleLoop)
+                toggle("mic", "Camera audio (M)", playback.monitor == .camera, playback.toggleMonitor)
+                toggle("wand.and.stars", "Bypass FX (F)", playback.fxBypass, playback.toggleFX)
             }
-            .frame(width: 170, alignment: .trailing)
+
         }
         .padding(.horizontal, 16)
         .buttonStyle(.plain)
@@ -93,20 +94,24 @@ struct StageView: View {
         .frame(height: 48)
     }
 
-    @ViewBuilder private func flag(_ text: String, on: Bool) -> some View {
-        if on {
-            Text(text)
-                .font(Theme.Fonts.mono(11.5, weight: .medium))
-                .foregroundStyle(Theme.accent)
-                .padding(.horizontal, 7).frame(height: 20)
-                .background(RoundedRectangle(cornerRadius: 4).fill(Theme.accentTint))
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+    private func toggle(_ icon: String, _ label: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .foregroundStyle(on ? Theme.accentInk : Theme.silver)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(on ? Theme.accent : .clear))
+                .contentShape(Circle())
         }
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityValue(on ? "On" : "Off")
+        .animation(Theme.Motion.micro, value: on)
     }
 
     /// Window-wide producer shortcuts (no visible chrome).
     private var shortcuts: some View {
         ZStack {
+            Button("") { queue.pickFiles() }.keyboardShortcut("o", modifiers: .command)
             key(.space) { playback.toggle() }
             key("l") { playback.toggleLoop() }
             key("b") { playback.jumpToDrop() }

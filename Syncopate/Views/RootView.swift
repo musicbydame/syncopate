@@ -13,25 +13,23 @@ struct RootView: View {
     @State private var mode: Mode = .sync
     @AppStorage(Prefs.cineWorkspace) private var workspace = ""
     @AppStorage(Prefs.agentCLI) private var agentCLI = false
-    @State private var railOpen = true
+    @AppStorage("mediaRailOpen") private var railOpen = true
+    @AppStorage("inspectorOpen") private var inspectorOpen = true
     @State private var dropping = false
 
     var body: some View {
         VStack(spacing: 8) {
-            TopBar(mode: $mode, railOpen: $railOpen)
+            TopBar(mode: $mode, railOpen: $railOpen, inspectorOpen: $inspectorOpen)
             if mode == .sync {
-                HStack(spacing: 8) {
-                    if railOpen {
-                        QueueRail(openInEditor: openInEditor)
-                            .frame(width: 300)
-                            .transition(.move(edge: .leading).combined(with: .opacity))
-                    }
+                EditingWorkspace(railOpen: railOpen, inspectorOpen: inspectorOpen) {
+                    QueueRail(openInEditor: openInEditor)
+                } stage: {
                     StageView()
+                } tools: {
                     InspectorView()
-                        .frame(width: 340)
+                } tracks: {
+                    TimelineView(clip: queue.selected, openInEditor: openInEditor)
                 }
-                TimelineView(clip: queue.selected, openInEditor: openInEditor)
-                    .frame(height: 260)
             } else if mode == .autoEditor {
                 VStack(spacing: 16) {
                     Text("Auto Editor").font(.title)
@@ -61,7 +59,7 @@ struct RootView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .editorPanel()
             } else {
-                EditorWindowView()
+                EditorWindowView(railOpen: railOpen, inspectorOpen: inspectorOpen)
             }
         }
         .padding([.horizontal, .bottom], 8)
@@ -117,6 +115,7 @@ private struct TopBar: View {
     @Environment(ProjectEditor.self) private var editor
     @Binding var mode: RootView.Mode
     @Binding var railOpen: Bool
+    @Binding var inspectorOpen: Bool
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
@@ -130,7 +129,7 @@ private struct TopBar: View {
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .opacity(0).frame(width: 0, height: 0).allowsHitTesting(false)
 
-            if mode == .sync {
+            if mode != .autoEditor {
                 Rectangle().fill(Theme.line2).frame(width: 1, height: 20)
                 Button {
                     withAnimation(Theme.Motion.move) { railOpen.toggle() }
@@ -140,8 +139,20 @@ private struct TopBar: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(railOpen ? Theme.slate : Theme.muted)
                 .keyboardShortcut("0", modifiers: .command)
-                .iconLabel("Drop Queue", key: "⌘0")
+                .iconLabel(mode == .sync ? "Drop Queue" : "Media", key: "⌘0")
                 .accessibilityValue(railOpen ? "Shown" : "Hidden")
+                Button {
+                    withAnimation(Theme.Motion.move) { inspectorOpen.toggle() }
+                } label: {
+                    Image(systemName: "sidebar.right").font(.system(size: 14, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(inspectorOpen ? Theme.slate : Theme.muted)
+                .keyboardShortcut("9", modifiers: .command)
+                .iconLabel("Inspector", key: "⌘9")
+                .accessibilityValue(inspectorOpen ? "Shown" : "Hidden")
+            }
+            if mode == .sync {
                 HStack(spacing: 6) {
                     Text(queue.folder?.lastPathComponent ?? "Drop Folder")
                         .foregroundStyle(Theme.muted)
@@ -230,13 +241,15 @@ private struct Wordmark: View {
     }
 }
 
-/// Floating editor panel: a liquid glass card over the window aurora (design/mockups).
+/// Opaque control surfaces keep fine text stable over the window backdrop.
 struct EditorPanel: ViewModifier {
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Glass.panelRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         content
+            .background(PanelSurface())
             .clipShape(shape)
-            .liquidGlass(in: shape)
+            .overlay(shape.strokeBorder(Theme.line2, lineWidth: 1).allowsHitTesting(false))
+            .overlay(shape.inset(by: 1).strokeBorder(Glass.rim, lineWidth: 0.5).allowsHitTesting(false))
     }
 }
 

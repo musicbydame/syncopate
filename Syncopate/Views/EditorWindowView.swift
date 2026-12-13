@@ -3,6 +3,8 @@ import SwiftUI
 
 /// Free-edit workspace embedded in the main window: media bin | canvas | inspector, with multi-track timeline underneath.
 struct EditorWindowView: View {
+    let railOpen: Bool
+    let inspectorOpen: Bool
     @Environment(ProjectEditor.self) private var editor
 
     var body: some View {
@@ -19,18 +21,22 @@ struct EditorWindowView: View {
                 .frame(height: 38)
                 .editorPanel()
             }
-            HStack(spacing: 8) {
-                MediaBin().frame(width: 260)
+            EditingWorkspace(railOpen: railOpen, inspectorOpen: inspectorOpen) {
+                MediaBin()
+            } stage: {
                 EditorStage()
-                EditorInspector().frame(width: 320)
+            } tools: {
+                EditorInspector()
+            } tracks: {
+                EditorTimeline()
             }
-            EditorTimeline().frame(height: 310)
         }
         .background(shortcuts)
     }
 
     private var shortcuts: some View {
         ZStack {
+            key("i", .command) { editor.importFiles() }
             key(.space) { editor.toggle() }
             key(.delete) { editor.deleteSelected() }
             key(.delete, .shift) { editor.rippleDeleteSelected() }
@@ -82,13 +88,21 @@ private struct MediaBin: View {
             PanelHead("Media") {
                 Button { editor.importFiles() } label: { Image(systemName: "plus").font(.system(size: 13, weight: .medium)) }
                     .buttonStyle(.plain).foregroundStyle(Theme.muted)
-                    .keyboardShortcut("i", modifiers: .command)
-                    .iconLabel("Import clips", key: "⌘I")
+                        .iconLabel("Import clips", key: "⌘I")
             }
             .padding(.horizontal, 16).frame(height: 50)
             Divider().overlay(Theme.line)
             ScrollView {
                 LazyVStack(spacing: 6) {
+                    if queue.clips.isEmpty {
+                        ContentUnavailableView {
+                            Label("No drop clips", systemImage: "film.stack")
+                        } description: {
+                            Text("Import a video or music file directly onto the timeline.")
+                        } actions: {
+                            Button("Import…") { editor.importFiles() }
+                        }
+                    }
                     ForEach(queue.clips) { clip in
                         HStack(spacing: 10) {
                             if let thumb = clip.thumb {
@@ -184,11 +198,15 @@ private struct EditorInspector: View {
             } apply: { p in editor.change { $0.apply(p) } }
                 .padding(12)
             Divider().overlay(Theme.line)
-            switch tab {
-            case "clip": ClipInspector()
-            case "captions": EditorCaptionsPanel()
-            default: EditorFXPanel()
+            Group {
+                switch tab {
+                case "clip": ClipInspector()
+                case "captions": EditorCaptionsPanel()
+                default: EditorFXPanel()
+                }
             }
+            .id(tab)
+            .transition(.opacity)
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .editorPanel()
@@ -596,7 +614,7 @@ private struct EditorTimeline: View {
     private var toolbar: some View {
         @Bindable var editor = editor
         return HStack(spacing: 10) {
-            Text(editor.name).font(Theme.Fonts.medium(12.5)).foregroundStyle(Theme.slate).lineLimit(1)
+            Text(editor.name).truncationMode(.middle).font(Theme.Fonts.medium(12.5)).foregroundStyle(Theme.slate).lineLimit(1)
             Rectangle().fill(Theme.line2).frame(width: 1, height: 16)
             MiniPillButton(title: "+ Track") { editor.addTrack() }
                 .accessibilityLabel("Add track")
@@ -617,7 +635,7 @@ private struct EditorTimeline: View {
             }
             Spacer()
             Image(systemName: "minus.magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.muted).accessibilityHidden(true)
-            Slider(value: $editor.zoom, in: 8...240).frame(width: 140).tint(Theme.accent).iconLabel("Zoom")
+            Slider(value: $editor.zoom, in: 8...240).frame(minWidth: 72, idealWidth: 110, maxWidth: 140).tint(Theme.accent).iconLabel("Zoom")
             Image(systemName: "plus.magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.muted).accessibilityHidden(true)
         }
         .padding(.horizontal, 12)
