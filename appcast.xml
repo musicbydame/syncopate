@@ -6,6 +6,15 @@
     <description>Syncopate updates</description>
     <language>en</language>
     <item>
+      <title>Version 3.0</title>
+      <pubDate>Sun, 13 Dec 2026 05:39:58 +0000</pubDate>
+      <sparkle:version>8</sparkle:version>
+      <sparkle:shortVersionString>3.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v3.0/Syncopate-v3.0-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="odHAZ9bXnqZmBOmjcTDaUZw4tdrU0ehxx1edcYGXggHdU04CQl9F7OcqeazNSTHPjitn2JeKRNUJVUir09gUBg==" length="2255130"/>
+    </item>
+    <item>
       <title>Version 2.5</title>
       <pubDate>Sun, 13 Dec 2026 05:18:01 +0000</pubDate>
       <sparkle:version>7</sparkle:version>
