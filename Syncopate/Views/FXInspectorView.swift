@@ -114,6 +114,7 @@ struct FXPreviewTile: View {
     var count: Int = 0
     var onAdd: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
     private static let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
 
@@ -121,7 +122,7 @@ struct FXPreviewTile: View {
         Button(action: onAdd) {
             VStack(alignment: .leading, spacing: 5) {
                 ZStack(alignment: .topTrailing) {
-                    if hovering {
+                    if hovering && !reduceMotion {
                         SwiftUI.TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { ctx in
                             let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.0)
                             previewImage(t: t)

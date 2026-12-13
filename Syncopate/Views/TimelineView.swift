@@ -18,7 +18,12 @@ struct TimelineView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                Color.clear.frame(height: rulerHeight)
+                Text("TRACKS")
+                    .font(Theme.Fonts.mono(10, weight: .medium)).tracking(0.8)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.leading, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading).frame(height: rulerHeight)
+                    .background(Theme.surface2.opacity(0.6))
                 ForEach(lanes, id: \.id) { lane in
                     HStack(spacing: 8) {
                         Text(lane.id).font(Theme.Fonts.mono(12, weight: .medium)).foregroundStyle(Theme.slate)
@@ -79,9 +84,8 @@ struct TimelineView: View {
                 .padding(.trailing, 16)
                 .overlay(alignment: .topLeading) {
                     if duration > 0 {
-                        Playhead(time: min(playback.time, duration), x: x(min(playback.time, duration)))
+                        TimelineCursor(time: { min(playback.time, duration) }, scale: width / duration)
                             .padding(.top, 22)
-                            .offset(x: x(min(playback.time, duration)) - 6)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
@@ -437,6 +441,7 @@ private struct MasterLane: View {
     var body: some View {
         let free = !autoSync && clip?.isLinked == true
         let shift = (clip?.edit.nudge ?? 0) + drag
+        let top = max(clip?.analysis?.peaks.max() ?? 1, 1e-6)
         ZStack(alignment: .topTrailing) {
             Canvas { ctx, size in
                 guard let clip, let a = clip.analysis, let duration = clip.duration, duration > 0 else { return }
@@ -456,7 +461,6 @@ private struct MasterLane: View {
                 }
                 if !a.peaks.isEmpty {
                     let wave = Theme.resolve(clip.isLinked ? Theme.music : Theme.muted, for: scheme)
-                    let top = max(a.peaks.max() ?? 1, 1e-6)
                     let pitch: CGFloat = 3, barWidth: CGFloat = 2
                     let played = x(playback.time), trimIn = x(clip.edit.trimIn), trimOut = x(clip.trimOut)
                     var lit = Path(), ahead = Path(), cut = Path()
@@ -584,6 +588,17 @@ private struct Ruler: View {
                 t += minor
             }
         }
+    }
+}
+
+/// Observe the playback clock here so each tick needn't lay out every track again.
+struct TimelineCursor: View {
+    var time: () -> Double
+    var scale: CGFloat
+
+    var body: some View {
+        let t = time()
+        return Playhead(time: t, x: t * scale).offset(x: t * scale - 6)
     }
 }
 

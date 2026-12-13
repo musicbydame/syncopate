@@ -189,10 +189,9 @@ private struct EditorInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            GlassSegmentBar(options: [("clip", "Clip"), ("captions", "Captions"), ("fx", "FX")], selection: $tab)
+            EditorialTabBar(options: [("clip", "Clip"), ("captions", "Captions"), ("fx", "FX")], selection: $tab)
                 .accessibilityLabel("Inspector")
-                .padding(.horizontal, 12).frame(height: 50)
-            Divider().overlay(Theme.line)
+                .padding(.horizontal, 16).frame(height: 50)
             PresetChips { p in
                 var q = editor.project; q.apply(p); return q == editor.project
             } apply: { p in editor.change { $0.apply(p) } }
@@ -595,10 +594,9 @@ private struct EditorTimeline: View {
                                     .allowsHitTesting(false)
                             }
                             // Playhead
-                            Playhead(time: editor.time, x: CGFloat(editor.time) * zoom)
+                            TimelineCursor(time: { editor.time }, scale: zoom)
                                 .frame(height: totalH, alignment: .top)
-                                .offset(x: CGFloat(editor.time) * zoom - 6)
-                            .allowsHitTesting(false)
+                                .allowsHitTesting(false)
                         }
                         .frame(width: width, height: totalH, alignment: .topLeading)
                     }

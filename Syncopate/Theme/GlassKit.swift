@@ -817,6 +817,7 @@ struct MiniPillButton: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .animation(Theme.Motion.micro, value: hovering)
         .accessibilityAddTraits(active ? .isSelected : [])
         .onHover { h in
             guard !ScrollActivity.isScrolling else { return }
@@ -908,7 +909,8 @@ struct GlassSegmentBar<T: Hashable>: View {
             }
         }
         .padding(2)
-        .background(Capsule().fill(Theme.surface3.opacity(0.55)))
+        .animation(Theme.Motion.micro, value: hoveredTab)
+        .background(Capsule().fill(Theme.surface3.gradient))
         .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
         .accessibilityElement(children: .contain)  // callers name the group with .accessibilityLabel
     }
@@ -984,6 +986,7 @@ struct EditorialTabBar<T: Hashable>: View {
     @Binding var selection: T
     var accent: Color = Theme.accent
     @State private var hovered: T?
+    @Namespace private var underline
 
     var body: some View {
         HStack(spacing: 28) {
@@ -999,9 +1002,12 @@ struct EditorialTabBar<T: Hashable>: View {
                             .fixedSize()
                             .foregroundStyle(isOn || isHov ? Theme.slate : Theme.muted)
                             .frame(height: 38)
-                        Rectangle()
-                            .fill(isOn ? accent : Color.clear)
-                            .frame(height: 2)
+                        Color.clear.frame(height: 3)
+                            .overlay {
+                                if isOn {
+                                    Capsule().fill(accent).matchedGeometryEffect(id: "selection", in: underline)
+                                }
+                            }
                     }
                     .contentShape(Rectangle())
                 }

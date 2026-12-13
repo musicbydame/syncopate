@@ -9,12 +9,15 @@ struct InspectorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PanelHead("Clip")
+            PanelHead("Clip", meta: queue.selected?.status.rawValue ?? "")
                 .padding(.horizontal, 16)
                 .frame(height: 50)
             Divider().overlay(Theme.line)
-            clipCard
-                .padding(16)
+            if queue.selected == nil {
+                ContentUnavailableView("Select a clip", systemImage: "film", description: Text("Choose a video in the Drop Queue to edit audio, captions and effects."))
+            } else {
+                clipCard.padding(16)
+            }
             if let clip = queue.selected {
                 PresetChips { p in
                     var e = clip.edit; e.apply(p); return e == clip.edit
@@ -22,6 +25,7 @@ struct InspectorView: View {
                     .padding([.horizontal, .bottom], 16)
             }
             EditorialTabBar(options: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)
+                .disabled(queue.selected == nil)
                 .accessibilityLabel("Inspector")
                 .padding(.horizontal, 16)
             Group {

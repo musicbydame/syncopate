@@ -328,8 +328,8 @@ struct StyleTile: View {
             VStack(spacing: 6) {
                 ZStack {
                     Color.black
-                    if hovering || (selected && !reduceMotion) {  // Reduce Motion: no looping preview without a hover
-                        SwiftUI.TimelineView(.animation) { ctx in
+                    if !reduceMotion && (hovering || selected) {
+                        SwiftUI.TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
                             let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6)
                             preview(t)
                         }
