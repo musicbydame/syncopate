@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Adaptive Light + Dark After Hours design tokens (derived from the Syncopate dock icon:
-/// `#B8DCFF` ice-blue tile with `#4622BC` -> `#2247E5` -> `#0066BC` mark gradient).
+/// Solid workspace surfaces, with separate semantic colors for media and status.
 enum Theme {
     /// Resolves to `light` in Aqua / Light Mode and `dark` in Dark Aqua / Dark Mode (zero-allocation per draw).
     static func adaptive(light: UInt32, dark: UInt32, lightOpacity: Double = 1, darkOpacity: Double = 1) -> Color {
@@ -41,69 +40,35 @@ enum Theme {
         return Color(.sRGB, red: Double(r), green: Double(g), blue: Double(b), opacity: Double(a))
     }
 
-    // After Hours sky wash (diagonal backdrop echoing the #B8DCFF icon tile in light, midnight cobalt in dark)
-    static let skyTop = adaptive(light: 0xD4E5FA, dark: 0x12122B)
-    static let skyMid = adaptive(light: 0xC4DFFC, dark: 0x0E1833)
-    static let skyLow = adaptive(light: 0xDCEBFF, dark: 0x0A1C2E)
+    // Blue marks active controls and selections in every workspace.
+    static let accent = adaptive(light: 0x0956AE, dark: 0x78BCFF)
+    static let accentInk = adaptive(light: 0xFFFFFF, dark: 0x0C1927)
+    static let accentTint = adaptive(light: 0xDBEBFC, dark: 0x203A54)
 
-    static var sunset: LinearGradient {
-        LinearGradient(
-            stops: [
-                .init(color: skyTop, location: 0.04),
-                .init(color: skyMid, location: 0.46),
-                .init(color: skyMid, location: 0.59),
-                .init(color: skyLow, location: 1.0),
-            ],
-            startPoint: UnitPoint(x: 0.38, y: 0),
-            endPoint: UnitPoint(x: 0.62, y: 1)
-        )
-    }
+    static let obsidian = adaptive(light: 0xC4C8CE, dark: 0x101113)
+    static let surface = adaptive(light: 0xF4F5F6, dark: 0x1D1F22)
+    static let surface2 = adaptive(light: 0xFFFFFF, dark: 0x282B2F)
+    static let surface3 = adaptive(light: 0xE8EBEE, dark: 0x151719)
+    static let hover = adaptive(light: 0xDCE1E7, dark: 0x35393F)
+    static let line = adaptive(light: 0xD0D4D9, dark: 0x34373B)
+    static let line2 = adaptive(light: 0xB5BBC3, dark: 0x474C53)
+    static let track = adaptive(light: 0xDDE1E6, dark: 0x30343A)
+    static let dotOff = line
+    static let sidebar = surface3
+    static let panel = surface
 
-    /// The one loud brand surface: primary actions carry the icon's After Hours gradient.
-    static var sunsetButton: LinearGradient {
-        LinearGradient(
-            stops: [
-                .init(color: adaptive(light: 0x4622BC, dark: 0x5836DC), location: 0),
-                .init(color: adaptive(light: 0x2247E5, dark: 0x2D58F0), location: 0.55),
-                .init(color: adaptive(light: 0x0066BC, dark: 0x0A76CE), location: 1.0),
-            ],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
-    }
+    static let slate = adaptive(light: 0x16191D, dark: 0xF2F4F6)
+    static let silver = adaptive(light: 0x333A43, dark: 0xD5D9DF)
+    static let muted = adaptive(light: 0x454D57, dark: 0xBBC1C9)
+    static let faint = adaptive(light: 0x505965, dark: 0xA4ACB6)
 
-    // Four section / pillar colors (harmonized with After Hours indigo -> cobalt -> cerulean)
-    static let audience = adaptive(light: 0x0066BC, dark: 0x38BDF8)
-    static let music = adaptive(light: 0x4622BC, dark: 0x8B75FF)
-    static let live = adaptive(light: 0x1D4ED8, dark: 0x60A5FA)
-    static let business = adaptive(light: 0x9A6300, dark: 0xF5C04A)
-
-    // Primary After Hours cobalt accent
-    static let accent = adaptive(light: 0x2247E5, dark: 0x4D7BFF)
-    static let accentInk = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF)
-    static let accentTint = adaptive(light: 0xD8E8FF, dark: 0x16264F)
-
-    // Surfaces (cool ice-blue neutrals in light mode, midnight cobalt-slate in dark mode)
-    static let obsidian = adaptive(light: 0xE2EDF9, dark: 0x0A0E1A)
-    static let sidebar = adaptive(light: 0xD9E7F6, dark: 0x070B15, lightOpacity: 0.78, darkOpacity: 0.92)
-    static let surface = adaptive(light: 0xF3F7FC, dark: 0x111726)
-    static let surface2 = adaptive(light: 0xFAFDFE, dark: 0x172033)
-    static let surface3 = adaptive(light: 0xE8F1FA, dark: 0x0D1321)
-    static let hover = adaptive(light: 0xDEEAF9, dark: 0x1B253B)
-    static let panel = adaptive(light: 0xF3F7FC, dark: 0x111726, lightOpacity: 0.55, darkOpacity: 0.55)
-    static let line = adaptive(light: 0xC6D9EE, dark: 0x1E2940)
-    static let line2 = adaptive(light: 0x9EC4F2, dark: 0x2C3B5C)
-    static let track = adaptive(light: 0xCFE0F3, dark: 0x1E2940)
-    static let dotOff = adaptive(light: 0xC0D3EA, dark: 0x25334F)
-
-    // Ink (deep navy-slate in light mode, crisp ice-white in dark mode)
-    static let slate = adaptive(light: 0x0D1526, dark: 0xECF2FC)
-    static let silver = adaptive(light: 0x2A3854, dark: 0xC8D5EC)
-    static let muted = adaptive(light: 0x4C5E7D, dark: 0x8FA2C2)
-    static let faint = adaptive(light: 0x586986, dark: 0x7B8CAC)  // ≥4.5:1 on every panel surface and hover
+    static let audience = adaptive(light: 0x0066AC, dark: 0x60CBF1)
+    static let music = adaptive(light: 0x5D42AA, dark: 0xB4A4EF)
+    static let live = accent
+    static let business = adaptive(light: 0x825100, dark: 0xF5C04A)
 
     // Accents & semantic colors (mapped cleanly for Light + Dark legibility)
-    static let violet = adaptive(light: 0x4622BC, dark: 0x7A5CFF)
+    static let violet = adaptive(light: 0x4622BC, dark: 0x9986D8)
     static let violet300 = music
     static let violet200 = adaptive(light: 0x5E3FD6, dark: 0xB8A6FF)
     static let violet400 = adaptive(light: 0x4622BC, dark: 0x8B75FF)
@@ -112,12 +77,12 @@ enum Theme {
     static let coral = accent
     static let coral300 = audience
     static let coral900 = accentTint
-    static let red = adaptive(light: 0xC82E2E, dark: 0xFF6B6B)
+    static let red = adaptive(light: 0xAB2626, dark: 0xFF8989)
     static let amber = adaptive(light: 0x9A6300, dark: 0xF5C04A)
     static let amber300 = business
     static let amber900 = adaptive(light: 0xF5EBD6, dark: 0x33220A)
-    static let mint = adaptive(light: 0x0D7A72, dark: 0x38D9C0)
-    static let mint300 = adaptive(light: 0x0D7A72, dark: 0x6EE7B7)
+    static let mint = adaptive(light: 0x06685F, dark: 0x38D9C0)
+    static let mint300 = adaptive(light: 0x06685F, dark: 0x6EE7B7)
 
     // Older aliases kept so every view and widget maps cleanly
     static let gunmetal = surface

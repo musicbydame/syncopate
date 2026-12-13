@@ -91,10 +91,10 @@ enum GlassAccent {
 
     var text: Color {
         switch self {
-        case .violet: Glass.violet300
-        case .coral: Glass.coral300
-        case .amber: Glass.amber300
-        case .steel: Glass.silver
+        case .violet: Theme.music
+        case .coral: Theme.audience
+        case .amber: Theme.business
+        case .steel: Theme.silver
         case .mint: Theme.mint300
         }
     }
@@ -529,33 +529,6 @@ extension View {
     }
 }
 
-extension Glass {
-    static let mint = Theme.mint
-    static let mint300 = Theme.mint300
-    static let steel = Theme.muted
-    static let line = Theme.line
-    static let line2 = Theme.line2
-
-    /// Full-window After Hours aurora: the sky wash plus indigo, cobalt and cerulean light pools
-    /// that the glass panels pick their colour up from.
-    struct WindowBackdrop: View {
-        var body: some View {
-            ZStack {
-                Theme.sunset
-                pool(Theme.adaptive(light: 0x8C78FF, dark: 0x4622BC, lightOpacity: 0.40, darkOpacity: 0.55), at: UnitPoint(x: 0.08, y: 0.02), radius: 720)
-                pool(Theme.adaptive(light: 0x78AAFF, dark: 0x2247E5, lightOpacity: 0.50, darkOpacity: 0.42), at: UnitPoint(x: 0.95, y: 0.12), radius: 680)
-                pool(Theme.adaptive(light: 0x38BDF8, dark: 0x0066BC, lightOpacity: 0.35, darkOpacity: 0.50), at: UnitPoint(x: 0.58, y: 1.08), radius: 820)
-            }
-            .allowsHitTesting(false)
-            .ignoresSafeArea()
-        }
-
-        private func pool(_ color: Color, at center: UnitPoint, radius: CGFloat) -> some View {
-            RadialGradient(colors: [color, .clear], center: center, startRadius: 0, endRadius: radius)
-        }
-    }
-}
-
 /// Architectural flat ruled panel (`.panel` over sunset sky wash, 4px radius, crisp 1px hairline).
 struct GlassPanel<Content: View>: View {
     var accent: GlassAccent = .violet
@@ -747,7 +720,7 @@ struct GlassOrbButton: View {
                 Capsule()
                     .fill(
                         primary
-                            ? AnyShapeStyle(Theme.sunsetButton)
+                            ? AnyShapeStyle(Theme.accent)
                             : AnyShapeStyle(hovering ? Theme.surface2 : Theme.surface)
                     )
             )
@@ -758,8 +731,7 @@ struct GlassOrbButton: View {
                         lineWidth: 1
                     )
             )
-            .overlay { if primary { Glass.shine } }
-            .shadow(color: primary ? Color(hex: 0x2D58F0, opacity: 0.35) : .clear, radius: 10, y: 4)
+
             .brightness(primary && hovering && !disabled ? 0.05 : 0)
             .opacity(disabled ? 0.45 : 1)
             .contentShape(Capsule())
@@ -797,7 +769,7 @@ struct MiniPillButton: View {
                         warning
                             ? AnyShapeStyle(Theme.red.opacity(hovering ? 0.16 : 0.08))
                             : (active
-                               ? AnyShapeStyle(Theme.sunsetButton)
+                               ? AnyShapeStyle(Theme.accent)
                                : AnyShapeStyle(hovering ? Theme.surface2 : Theme.surface))
                     )
                 )
@@ -809,7 +781,6 @@ struct MiniPillButton: View {
                         lineWidth: 1
                     )
                 )
-                .overlay { if active { Glass.shine } }
                 .brightness(active && hovering && !disabled ? 0.05 : 0)
                 .opacity(disabled ? 0.45 : 1)
                 .contentShape(Capsule())
@@ -893,7 +864,7 @@ struct GlassSegmentBar<T: Hashable>: View {
                     .frame(height: 26)
                     .background {
                         if isOn {
-                            Glass.Lens().matchedGeometryEffect(id: "thumb", in: thumb)
+                            Rectangle().fill(Theme.accentTint).matchedGeometryEffect(id: "thumb", in: thumb)
                         } else if isHov {
                             Capsule().fill(Theme.hover.opacity(0.6))
                         }

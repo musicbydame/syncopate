@@ -8,7 +8,7 @@ struct StageView: View {
     @AppStorage(Prefs.safeZones) private var zones = "ig"
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        VStack(spacing: 0) {
             ZStack {
                 Color.black
                 if queue.selected != nil {
@@ -22,10 +22,7 @@ struct StageView: View {
             }
             .animation(Theme.Motion.enter, value: queue.selection)
             transport
-                .frame(maxWidth: 720)
-                .liquidGlass(in: Capsule(), tint: .black.opacity(0.3))
-                .environment(\.colorScheme, .dark)  // glass over footage reads light-on-dark in both themes
-                .padding(.horizontal, 16).padding(.bottom, 14)
+                .transportBar()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .editorPanel()
@@ -91,7 +88,6 @@ struct StageView: View {
         .font(.system(size: 14, weight: .medium))
         .foregroundStyle(Theme.slate)
         .disabled(clip == nil)
-        .frame(height: 48)
     }
 
     private func toggle(_ icon: String, _ label: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
@@ -99,8 +95,8 @@ struct StageView: View {
             Image(systemName: icon)
                 .foregroundStyle(on ? Theme.accentInk : Theme.silver)
                 .frame(width: 26, height: 26)
-                .background(Circle().fill(on ? Theme.accent : .clear))
-                .contentShape(Circle())
+                .background(Rectangle().fill(on ? Theme.accent : .clear))
+                .contentShape(Rectangle())
         }
         .help(label)
         .accessibilityLabel(label)

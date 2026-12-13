@@ -49,7 +49,7 @@ struct SyncopateApp: App {
     @State private var queue = DropQueue()
     @State private var playback = Playback()
     @State private var editor = ProjectEditor()
-    @AppStorage(Prefs.colorScheme) private var scheme = "system"
+    @AppStorage(Prefs.colorScheme) private var scheme = "dark"
     private let updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
 
     private var preferred: ColorScheme? {

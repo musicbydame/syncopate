@@ -18,9 +18,9 @@ struct EditingWorkspace<Media: View, Stage: View, Tools: View, Tracks: View>: Vi
             let maximum = max(184, geometry.size.height - 326)
             let base = min(maximum, max(184, savedHeight > 0 ? savedHeight : defaultHeight))
             let height = min(maximum, max(184, base - drag))
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 VStack(spacing: 0) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 4) {
                         if railOpen {
                             media().frame(width: geometry.size.width < 1320 ? 244 : 274)
                                 .transition(.move(edge: .leading).combined(with: .opacity))
@@ -28,9 +28,9 @@ struct EditingWorkspace<Media: View, Stage: View, Tools: View, Tracks: View>: Vi
                         stage()
                     }
                     .frame(maxHeight: .infinity)
-                    Capsule()
+                    Rectangle()
                         .fill(hovering || drag != 0 ? Theme.accent : Theme.muted.opacity(0.55))
-                        .frame(width: hovering ? 76 : 54, height: 3)
+                        .frame(width: hovering ? 76 : 54, height: 2)
                         .animation(Theme.Motion.micro, value: hovering)
                         .frame(maxWidth: .infinity).frame(height: 12)
                         .contentShape(Rectangle())
@@ -53,29 +53,5 @@ struct EditingWorkspace<Media: View, Stage: View, Tools: View, Tracks: View>: Vi
                 }
             }
         }
-    }
-}
-
-/// A static, repeating grain tile. No per-frame drawing or blur over the video.
-struct PanelSurface: View {
-    private static let grain: Image = {
-        var seed: UInt32 = 17
-        let pixels = (0..<4096).map { _ -> UInt8 in
-            seed = seed &* 1664525 &+ 1013904223
-            return UInt8(seed >> 24)
-        }
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
-              let tile = CGImage(width: 64, height: 64, bitsPerComponent: 8, bitsPerPixel: 8,
-                                 bytesPerRow: 64, space: CGColorSpaceCreateDeviceGray(),
-                                 bitmapInfo: [], provider: provider, decode: nil,
-                                 shouldInterpolate: false, intent: .defaultIntent) else { return Image(systemName: "square") }
-        return Image(decorative: tile, scale: 2)
-    }()
-
-    var body: some View {
-        LinearGradient(colors: [Theme.surface2, Theme.surface, Theme.surface3],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-            .overlay(Self.grain.resizable(resizingMode: .tile).opacity(0.035))
-            .allowsHitTesting(false)
     }
 }

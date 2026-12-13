@@ -32,14 +32,14 @@ struct SettingsView: View {
     @AppStorage(Prefs.snapshotPath) private var snapshotPath = Prefs.defaultSnapshotPath
     @AppStorage(Prefs.voiceRules) private var voiceRules = ""
     // Appearance
-    @AppStorage(Prefs.colorScheme) private var colorScheme = "system"
+    @AppStorage(Prefs.colorScheme) private var colorScheme = "dark"
     @AppStorage(Prefs.safeZones) private var safeZones = "ig"
     @AppStorage(Prefs.hapticSnap) private var hapticSnap = true
     @State private var copiedDiagnostics = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text("Settings").font(Theme.Fonts.medium(18)).padding(10)
                 ForEach(Tab.allCases.filter { $0 != .hooks }, id: \.self) { item in
                     Button {
@@ -81,9 +81,9 @@ struct SettingsView: View {
             .id(tab)
             .transition(.opacity)
         }
-        .padding(12)
+        .padding(4)
         .frame(width: 844, height: 486)
-        .background(Glass.WindowBackdrop())
+        .background(Theme.obsidian.ignoresSafeArea())
     }
 
     private func symbol(_ item: Tab) -> String {

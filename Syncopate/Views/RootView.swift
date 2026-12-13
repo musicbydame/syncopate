@@ -18,7 +18,7 @@ struct RootView: View {
     @State private var dropping = false
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 4) {
             TopBar(mode: $mode, railOpen: $railOpen, inspectorOpen: $inspectorOpen)
             if mode == .sync {
                 EditingWorkspace(railOpen: railOpen, inspectorOpen: inspectorOpen) {
@@ -36,11 +36,11 @@ struct RootView: View {
                 EditorWindowView(railOpen: railOpen, inspectorOpen: inspectorOpen)
             }
         }
-        .padding([.horizontal, .bottom], 8)
-        .background(Glass.WindowBackdrop())
+        .padding(.bottom, 4)
+        .background(Theme.obsidian.ignoresSafeArea())
         .overlay {
             if dropping {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                Rectangle()
                     .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
                     .padding(4)
                     .allowsHitTesting(false)
@@ -68,7 +68,7 @@ struct RootView: View {
     }
 
     private var autoEditor: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 4) {
             VStack(alignment: .leading, spacing: 18) {
                 PanelHead("Rough cut") {
                     SettingsLink { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
@@ -238,8 +238,10 @@ private struct TopBar: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 84)  // clears the hidden title bar's traffic lights
-        .padding(.trailing, 8)
+        .padding(.trailing, 16)
         .frame(height: 52)
+        .background(Theme.surface.ignoresSafeArea(edges: .top))
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
 
@@ -260,20 +262,4 @@ private struct Wordmark: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Syncopate")
     }
-}
-
-/// Opaque control surfaces keep fine text stable over the window backdrop.
-struct EditorPanel: ViewModifier {
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-        content
-            .background(PanelSurface())
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(Theme.line2, lineWidth: 1).allowsHitTesting(false))
-            .overlay(shape.inset(by: 1).strokeBorder(Glass.rim, lineWidth: 0.5).allowsHitTesting(false))
-    }
-}
-
-extension View {
-    func editorPanel() -> some View { modifier(EditorPanel()) }
 }

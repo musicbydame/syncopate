@@ -617,8 +617,6 @@ struct Playhead: View {
                 .padding(.horizontal, 7)
                 .frame(height: 18)
                 .background(Capsule().fill(Theme.accent))
-                .overlay(Glass.shine)
-                .shadow(color: Theme.accent.opacity(0.5), radius: 6, y: 2)
                 .fixedSize()
                 .offset(x: max(0, 28 - x))  // shortcut: assumes a ~56 pt flag; fine until timecodes pass 9:59
             Rectangle().fill(Theme.accent).frame(width: 2)

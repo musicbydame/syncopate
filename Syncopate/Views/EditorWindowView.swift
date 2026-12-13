@@ -144,7 +144,7 @@ private struct EditorStage: View {
 
     var body: some View {
         let canvas = editor.project.canvas
-        ZStack(alignment: .bottom) {
+        VStack(spacing: 0) {
             ZStack {
                 Color.black
                 ZStack {
@@ -173,10 +173,7 @@ private struct EditorStage: View {
             .buttonStyle(.plain)
             .foregroundStyle(Theme.slate)
             .padding(.horizontal, 18)
-            .frame(height: 44)
-            .liquidGlass(in: Capsule(), tint: .black.opacity(0.3))
-            .environment(\.colorScheme, .dark)  // glass over footage reads light-on-dark in both themes
-            .padding(.bottom, 14)
+            .transportBar()
         }
         .editorPanel()
     }

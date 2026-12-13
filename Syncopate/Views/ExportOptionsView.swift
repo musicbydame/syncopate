@@ -64,7 +64,7 @@ struct ExportButton: View {
         }
         .padding(18)
         .frame(width: 372)
-        .background(PanelSurface())
+        .background(Theme.surface)
         .animation(Theme.Motion.short, value: settings.codec)
         .pickerStyle(.menu)
         .labelsHidden()
