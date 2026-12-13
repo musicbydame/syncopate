@@ -7,12 +7,11 @@ struct CaptionsInspectorView: View {
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
     @AppStorage(Prefs.whisperModel) private var modelID = Transcriber.models[0].id
-    @AppStorage(Prefs.dictionary) private var dictionary = Prefs.defaultDictionary
     var clip: Clip
 
     @State private var job: Task<Void, Never>?
-    @State private var jobLabel = ""
-    @State private var jobProgress = 0.0
+    private var run: DropQueue.CaptionRun? { queue.captionRuns[clip.id] }
+    private var busy: Bool { job != nil || run != nil }
     @State private var error: ErrorFix?
     @State private var stemTargeted = false
     @State private var lyrics: String?
@@ -27,14 +26,14 @@ struct CaptionsInspectorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             sourceCard
+            linesGroup
             lyricsCard
             styleGroup
             layoutGroup
-            linesGroup
         }
         .onChange(of: focused) { _, _ in playback.typing = focused != nil || lyricsFocused }
         .onChange(of: lyricsFocused) { _, _ in playback.typing = focused != nil || lyricsFocused }
-        .onChange(of: clip.id) { _, _ in error = nil }
+        .onChange(of: clip.id) { _, _ in job?.cancel(); job = nil; error = nil; lyricsInput = "" }
         .onChange(of: lyricsKey, initial: true) { _, k in lyrics = (UserDefaults.standard.dictionary(forKey: Prefs.lyrics) as? [String: String])?[k] }
         .onDisappear { playback.typing = false }
     }
@@ -44,52 +43,68 @@ struct CaptionsInspectorView: View {
     private var sourceCard: some View {
         let src = Transcriber.source(for: clip)
         return VStack(alignment: .leading, spacing: 10) {
+            Picker("Listen to", selection: Binding(get: { edit.captionSource }, set: { v in
+                error = nil
+                queue.captionErrors[clip.id] = nil
+                queue.updateEdit(clip.id) { $0.captionSource = v }
+            })) {
+                Text("Automatic").tag(ClipEdit.CaptionSource.automatic)
+                Text("Camera mic").tag(ClipEdit.CaptionSource.camera)
+                Text("Music file").tag(ClipEdit.CaptionSource.music).disabled(!clip.isLinked)
+                Text("Vocal stem").tag(ClipEdit.CaptionSource.stem).disabled(edit.vocalPath == nil)
+            }
+            .disabled(busy)
             HStack(spacing: 10) {
                 Image(systemName: "captions.bubble").foregroundStyle(edit.captions.isEmpty ? Theme.muted : Theme.music)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(edit.vocalPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? src.label)
+                    Text(src.url.lastPathComponent)
                         .font(Theme.Fonts.medium(13.5)).foregroundStyle(Theme.slate)
                         .lineLimit(1).truncationMode(.middle)
-                    Text("\(edit.vocalPath == nil ? "" : "Vocal stem · ")\(engine) · on this Mac")
+                    Text("\(src.label) · \(engine)")
                         .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 4)
-                MiniPillButton(title: job != nil ? "Cancel" : edit.captions.isEmpty ? "Transcribe" : "Redo",
-                               warning: job != nil) { job != nil ? cancel() : transcribe() }
+                MiniPillButton(title: busy ? "Cancel" : edit.captions.isEmpty ? "Transcribe" : "Redo",
+                               warning: busy) { busy ? cancel() : transcribe() }
             }
-            if job != nil {
+            if busy {
                 VStack(alignment: .leading, spacing: 6) {
-                    GlassBar(fraction: jobProgress, tone: .violet, height: 6)
-                    Text(jobLabel).font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
+                    GlassBar(fraction: run?.progress ?? 0, tone: .violet, height: 6)
+                    Text(run?.label ?? "Reading lyrics from Genius…").font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
                 }
                 .transition(.opacity)
             }
             if let error { error }
+            else if let issue = queue.captionErrors[clip.id] { failed(issue) }
             HStack {
+                if !clip.isLinked { MiniPillButton(title: "Link music…") { queue.pickMaster(for: clip.id) } }
                 Spacer()
                 if edit.vocalPath != nil {
-                    MiniPillButton(title: "Remove") { queue.updateEdit(clip.id) { $0.vocalPath = nil } }
+                    MiniPillButton(title: "Remove stem") { queue.updateEdit(clip.id) {
+                        $0.vocalPath = nil
+                        if $0.captionSource == .stem { $0.captionSource = .automatic }
+                    } }
                 } else {
                     MiniPillButton(title: "Stem…") { pickStem() }.disabled(!clip.isLinked)
                 }
-            }
+            }.disabled(busy)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(stemTargeted ? Theme.accentTint : Theme.surface2))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
             .strokeBorder(stemTargeted ? Theme.accent : Theme.line, style: StrokeStyle(lineWidth: 1, dash: stemTargeted ? [4, 3] : [])))
         .dropDestination(for: URL.self) { urls, _ in
-            guard clip.isLinked, let url = urls.first(where: { AudioSyncEngine.audioExtensions.contains($0.pathExtension.lowercased()) }) else { return false }
-            queue.updateEdit(clip.id) { $0.vocalPath = url.path }
+            guard !busy, clip.isLinked, let url = urls.first(where: { AudioSyncEngine.audioExtensions.contains($0.pathExtension.lowercased()) }) else { return false }
+            queue.updateEdit(clip.id) { $0.vocalPath = url.path; $0.captionSource = .stem }
             return true
         } isTargeted: { t in withAnimation(Theme.Motion.micro) { stemTargeted = t } }
-        .animation(Theme.Motion.short, value: job != nil)
+        .animation(Theme.Motion.short, value: busy)
         .help(clip.isLinked ? "A vocal stem bounced from the same session lines up with the audio file." : "Link an audio file first: the stem is placed at its offset.")
     }
 
     // MARK: Lyrics
 
-    private var lyricsKey: String { clip.analysis?.masterPath ?? clip.url.path }
+    private var lyricsKey: String { Transcriber.source(for: clip).lyricsKey }
     private var songTitle: String { URL(fileURLWithPath: lyricsKey).deletingPathExtension().lastPathComponent }
 
     private var lyricsCard: some View {
@@ -116,7 +131,7 @@ struct CaptionsInspectorView: View {
                     .focused($lyricsFocused)
                     .onSubmit { linkLyrics() }
                 MiniPillButton(title: "Link") { linkLyrics() }
-                    .disabled(job != nil || lyricsInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(busy || lyricsInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             HStack {
                 Spacer()
@@ -138,24 +153,28 @@ struct CaptionsInspectorView: View {
     /// A Genius link is fetched; anything else of a few words is taken as the lyrics. Then captions are redone with them.
     private func linkLyrics() {
         error = nil
+        guard !busy else { return }
         let s = lyricsInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return }
         if Genius.isLink(s) {
             job?.cancel()
             let key = lyricsKey
+            let original = clip
             job = Task {
-                var handoff = false
-                defer { if !Task.isCancelled && !handoff { job = nil } }
-                jobLabel = "Reading lyrics from Genius…"
-                jobProgress = 0
+                defer { if !Task.isCancelled { job = nil } }
                 do {
                     let text = try await Genius.lyrics(s)
                     guard !Task.isCancelled else { return }
                     setLyrics(text, for: key)
                     lyricsInput = ""
                     lyricsFocused = false
-                    handoff = true
-                    transcribe(lyricsOverride: text)
+                    guard let current = queue.clips.first(where: { $0.id == original.id }),
+                          current.edit.captions == original.edit.captions,
+                          Transcriber.source(for: current) == Transcriber.source(for: original) else {
+                        self.error = failed(Transcriber.Failure.changed)
+                        return
+                    }
+                    transcribe()
                 } catch is CancellationError {
                 } catch {
                     guard !Task.isCancelled else { return }
@@ -172,7 +191,7 @@ struct CaptionsInspectorView: View {
             setLyrics(s)
             lyricsInput = ""
             lyricsFocused = false
-            transcribe(lyricsOverride: s)
+            transcribe()
         } else {
             error = ErrorFix("Too short for lyrics.", fix: "Find on Genius") { findOnGenius() }
         }
@@ -187,38 +206,15 @@ struct CaptionsInspectorView: View {
         if key == lyricsKey { lyrics = text }
     }
 
-    private func transcribe(lyricsOverride: String? = nil) {
-        job?.cancel()  // a second run alongside the first fought over the result and the progress bar
+    private func transcribe() {
         error = nil
-        let id = clip.id, clip = clip, m = model
-        let linkedLyrics = lyricsOverride ?? lyrics
-        let words = dictionary.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        job = Task {
-            defer { if !Task.isCancelled { job = nil } }  // a cancelled run must not clear its replacement
-            do {
-                let result = try await Transcriber.transcribe(clip, model: m, dictionary: words) { label, p in
-                    Task { @MainActor in jobLabel = label; jobProgress = p }
-                }
-                guard !Task.isCancelled else { return }
-                let aligned = linkedLyrics.flatMap { Lyrics.align(result, to: $0) }
-                let lines = aligned ?? Captions.group(result)
-                withAnimation(Theme.Motion.enter) { queue.updateEdit(id) { $0.captions = lines } }
-                if self.clip.id == id {
-                    if lines.isEmpty { error = failed(Transcriber.Failure.noSpeech) }
-                    else if linkedLyrics != nil, aligned == nil {
-                        error = ErrorFix("Lyrics didn't match. Showing heard words.", fix: "Remove lyrics") { setLyrics(nil); error = nil }
-                    }
-                }
-            } catch is CancellationError {
-            } catch {
-                if !Task.isCancelled && self.clip.id == id { self.error = failed(error) }
-            }
-        }
+        queue.autoTranscribe(clip.id)
     }
 
     private func failed(_ e: Error) -> ErrorFix {
         let message = e.localizedDescription
         switch e as? Transcriber.Failure {
+        case .lyricsMismatch?: return ErrorFix(message, fix: "Remove lyrics") { setLyrics(nil); queue.captionErrors[clip.id] = nil }
         case .noCLI?: return ErrorFix(message, fix: "Get Homebrew") { NSWorkspace.shared.open(URL(string: "https://brew.sh")!) }
         case .noAudio?: return clip.isLinked ? ErrorFix(message) : ErrorFix(message, fix: "Choose audio file…") { queue.pickMaster(for: clip.id) }
         case .noSpeech?: return ErrorFix(message, fix: "Add line") { addLine() }
@@ -226,14 +222,14 @@ struct CaptionsInspectorView: View {
         }
     }
 
-    private func cancel() { job?.cancel(); job = nil }
+    private func cancel() { job?.cancel(); job = nil; queue.cancelCaptions(clip.id) }
 
     private func pickStem() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.audio]
         panel.prompt = "Use Stem"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        queue.updateEdit(clip.id) { $0.vocalPath = url.path }
+        queue.updateEdit(clip.id) { $0.vocalPath = url.path; $0.captionSource = .stem }
     }
 
     // MARK: Style
@@ -301,6 +297,8 @@ struct CaptionsInspectorView: View {
     }
 
     private func addLine() {
+        error = nil
+        queue.captionErrors[clip.id] = nil
         let line = Captions.manual("NEW LINE", at: playback.time)
         queue.updateEdit(clip.id) { $0.captions = Captions.normalized($0.captions + [line]) }
         focused = line.id
@@ -422,6 +420,7 @@ private struct LineField: View {
             .onChange(of: draft) { _, v in
                 if v.split(whereSeparator: \.isWhitespace).joined(separator: " ") != line.text { commit(line.retexted(v)) }
             }
+            .onChange(of: focused.wrappedValue) { _, id in if id != line.id { draft = line.text } }
             .onChange(of: line.text) { _, v in if focused.wrappedValue != line.id { draft = v } }
     }
 }

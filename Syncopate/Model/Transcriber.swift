@@ -15,9 +15,10 @@ enum Transcriber {
     static func model(_ id: String?) -> Model { models.first { $0.id == id } ?? models[0] }
 
     enum Failure: LocalizedError {
-        case noCLI, noAudio, noSpeech, changed, whisper(String)
+        case noCLI, noAudio, noSpeech, lyricsMismatch, changed, whisper(String)
         var errorDescription: String? {
             switch self {
+            case .lyricsMismatch: "Lyrics didn’t match. Showing heard words."
             case .changed: "Edit changed. Kept your captions."
             case .noCLI: "Whisper needs Homebrew."
             case .noAudio: "No audio to transcribe."

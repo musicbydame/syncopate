@@ -26,6 +26,16 @@ final class DropQueue {
     /// Latest analysis per clip; an older run that finishes late (auto-match vs a dropped master) is discarded.
     private var runs: [URL: UUID] = [:]
 
+    struct CaptionRun {
+        let id = UUID()
+        var label = "Preparing audio…"
+        var progress = 0.0
+        var task: Task<Void, Never>?
+    }
+    private(set) var captionRuns: [Clip.ID: CaptionRun] = [:]
+    private(set) var failedLinks = Set<Clip.ID>()
+    var captionErrors: [Clip.ID: any Error] = [:]
+
     var selected: Clip? { clips.first { $0.id == selection } }
 
     func watch(_ path: String) {
@@ -33,6 +43,8 @@ final class DropQueue {
         guard url != folder else { return }
         stop()
         folder = url
+        for id in Array(captionRuns.keys) { cancelCaptions(id) }
+        captionErrors.removeAll()
         clips = []
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
 
@@ -121,6 +133,7 @@ final class DropQueue {
             .map(\.standardizedFileURL)
             .filter { !dismissed.contains($0) }
         let present = Set(found)
+        for id in Array(captionRuns.keys) where !present.contains(id) { cancelCaptions(id) }
         withAnimation(Theme.Motion.enter) {
             clips.removeAll { !present.contains($0.url) }
             for url in found where !clips.contains(where: { $0.url == url }) {
@@ -169,16 +182,31 @@ final class DropQueue {
         guard let duration = clips.first(where: { $0.url == url })?.duration else { return }
         let run = UUID()
         runs[url] = run
+        failedLinks.remove(url)
         setStatus(url, .processing)
         let analysis = await ClipPipeline.run(url, duration: duration, master: master) { [weak self] synced in
             guard let self, self.runs[url] == run, let i = self.clips.firstIndex(where: { $0.url == url }) else { return }
+            guard master == nil || synced.masterPath != nil else { return }
             withAnimation(Theme.Motion.enter) {
+                if self.clips[i].analysis?.masterPath != synced.masterPath {
+                    self.clips[i].edit.vocalPath = nil
+                    if self.clips[i].edit.captionSource != .camera { self.clips[i].edit.captionSource = .automatic }
+                }
                 self.clips[i].analysis = synced
                 if synced.masterPath != nil { self.clips[i].status = .synced }
             }
         }
         guard runs[url] == run, let i = clips.firstIndex(where: { $0.url == url }) else { return }
         runs[url] = nil
+        if master != nil, analysis.masterPath == nil {
+            failedLinks.insert(url)
+            if clips[i].analysis == nil {
+                clips[i].analysis = analysis
+                ClipPipeline.save(.init(analysis: analysis, edit: clips[i].edit), for: url)
+            }
+            clips[i].status = .ready
+            return
+        }
         withAnimation(Theme.Motion.enter) {
             clips[i].analysis = analysis
             if master != nil { clips[i].edit.nudge = 0 }
@@ -210,6 +238,8 @@ final class DropQueue {
         a.truePeak = nil
         clips[i].analysis = a
         clips[i].edit.nudge = 0
+        clips[i].edit.vocalPath = nil
+        clips[i].edit.captionSource = .automatic
         ClipPipeline.save(.init(analysis: a, edit: clips[i].edit), for: id)
         Task {
             let measured = await ClipPipeline.remeasure(a, duration: duration)
@@ -271,6 +301,7 @@ final class DropQueue {
 
     /// Removes a clip from the Drop Queue UI without touching the file on disk.
     func removeFromQueue(_ id: Clip.ID) {
+        cancelCaptions(id)
         dismissed.insert(id)
         withAnimation(Theme.Motion.short) {
             clips.removeAll { $0.id == id }
@@ -338,6 +369,9 @@ final class DropQueue {
     /// Detaches the linked master audio while keeping camera audio and trims.
     func unlinkMaster(_ id: Clip.ID) {
         guard let i = clips.firstIndex(where: { $0.id == id }), var a = clips[i].analysis else { return }
+        runs[id] = nil
+        failedLinks.remove(id)
+        clips[i].status = .ready
         a.masterPath = nil
         a.offset = 0
         a.coarseOffset = 0
@@ -348,7 +382,14 @@ final class DropQueue {
         a.truePeak = nil
         clips[i].analysis = a
         clips[i].edit.nudge = 0
+        clips[i].edit.vocalPath = nil
+        clips[i].edit.captionSource = .automatic
         ClipPipeline.save(.init(analysis: a, edit: clips[i].edit), for: id)
+    }
+
+    func cancelCaptions(_ id: Clip.ID) {
+        captionRuns.removeValue(forKey: id)?.task?.cancel()
+        captionErrors[id] = nil
     }
 
     /// Runs auto-captions directly on a clip (uses linked Genius/saved lyrics if present).
@@ -358,13 +399,35 @@ final class DropQueue {
         let model = Transcriber.model(d.string(forKey: Prefs.whisperModel))
         let dict = (d.string(forKey: Prefs.dictionary) ?? Prefs.defaultDictionary)
             .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let lyricsKey = clip.analysis?.masterPath ?? clip.url.path
-        let linkedLyrics = (d.dictionary(forKey: Prefs.lyrics) as? [String: String])?[lyricsKey]
-        Task {
-            guard let words = try? await Transcriber.transcribe(clip, model: model, dictionary: dict, status: { _, _ in }) else { return }
-            let lines = linkedLyrics.flatMap { Lyrics.align(words, to: $0) } ?? Captions.group(words)
-            updateEdit(id) { $0.captions = lines }
+        let source = Transcriber.source(for: clip)
+        let linkedLyrics = (d.dictionary(forKey: Prefs.lyrics) as? [String: String])?[source.lyricsKey]
+        cancelCaptions(id)
+        var run = CaptionRun()
+        let token = run.id
+        run.task = Task {
+            defer { if captionRuns[id]?.id == token { captionRuns[id] = nil } }
+            do {
+                let words = try await Transcriber.transcribe(clip, model: model, dictionary: dict) { [weak self = self] label, progress in
+                    Task { @MainActor in
+                        guard let self, self.captionRuns[id]?.id == token else { return }
+                        self.captionRuns[id]?.label = label
+                        self.captionRuns[id]?.progress = progress
+                    }
+                }
+                guard !Task.isCancelled, let current = clips.first(where: { $0.id == id }) else { return }
+                let aligned = linkedLyrics.flatMap { Lyrics.align(words, to: $0) }
+                let lines = aligned ?? Captions.group(words)
+                guard !lines.isEmpty else { throw Transcriber.Failure.noSpeech }
+                guard source == Transcriber.source(for: current),
+                      Captions.canReplace(current.edit.captions, snapshot: clip.edit.captions, with: lines)
+                else { throw Transcriber.Failure.changed }
+                updateEdit(id) { $0.captions = lines }
+                if linkedLyrics != nil && aligned == nil { captionErrors[id] = Transcriber.Failure.lyricsMismatch }
+            } catch {
+                if !Task.isCancelled { captionErrors[id] = error }
+            }
         }
+        captionRuns[id] = run
     }
 
     /// Drops a timed FX span onto a clip's FX lane at `start` (clamped to clip duration).

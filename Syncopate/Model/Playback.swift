@@ -301,6 +301,7 @@ final class Playback {
     }
 
     func toggleMonitor() {
+        guard tracks.camera != nil else { return flash("No camera audio") }
         guard tracks.master != nil else { return flash("No audio file linked") }
         monitor = monitor == .master ? .camera : .master
         flash(monitor == .camera ? "Camera audio" : "Synced audio file")

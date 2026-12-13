@@ -260,8 +260,7 @@ private struct EditorFXPanel: View {
 /// Auto captions for the whole edit: transcribe, style, position, and the line list to fix words.
 private struct EditorCaptionsPanel: View {
     @Environment(ProjectEditor.self) private var editor
-    /// nil = every track; else just that track (usually the face cam).
-    @State private var source: Int?
+    @State private var source = Project.CaptionInput.mix
     @FocusState private var focused: CaptionLine.ID?
 
     var body: some View {
@@ -272,11 +271,20 @@ private struct EditorCaptionsPanel: View {
                     HStack {
                         Text("Listen to").font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
                         Picker("", selection: $source) {
-                            Text("All tracks").tag(Int?.none)
-                            ForEach(0..<p.tracks, id: \.self) { t in Text("V\(t + 1) only").tag(Int?.some(t)) }
+                            ForEach([Project.CaptionInput.mix, .camera, .music], id: \.self) { input in
+                                Text(input.title).tag(input)
+                            }
+                            Divider()
+                            ForEach(0..<p.tracks, id: \.self) { t in
+                                Text("V\(t + 1) only").tag(Project.CaptionInput.track(t))
+                            }
                         }
                         .labelsHidden().pickerStyle(.menu)
                         .accessibilityLabel("Listen to")
+                        .disabled(editor.isTranscribing)
+                        .onChange(of: p.tracks) { _, count in
+                            if case .track(let t) = source, t >= count { source = .mix }
+                        }
                     }
                     if let status = editor.captionStatus {
                         Text(status.label).font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
@@ -286,7 +294,7 @@ private struct EditorCaptionsPanel: View {
                         GlassOrbButton(title: editor.isTranscribing ? "Cancel" : p.captions.isEmpty ? "Auto Captions" : "Redo Captions",
                                        systemImage: editor.isTranscribing ? "xmark" : "captions.bubble",
                                        disabled: p.clips.isEmpty) {
-                            editor.isTranscribing ? editor.cancelTranscribe() : editor.transcribeCaptions(track: source)
+                            editor.isTranscribing ? editor.cancelTranscribe() : editor.transcribeCaptions(input: source)
                         }
                         Spacer()
                         if !p.captions.isEmpty {
@@ -297,12 +305,23 @@ private struct EditorCaptionsPanel: View {
                         let message = error.localizedDescription
                         switch error as? Transcriber.Failure {
                         case .noCLI?: ErrorFix(message, fix: "Get Homebrew") { NSWorkspace.shared.open(URL(string: "https://brew.sh")!) }
-                        case .noAudio? where source != nil:
-                            ErrorFix(message, fix: "All tracks") { source = nil; editor.transcribeCaptions(track: nil) }
+                        case .noAudio? where source != .mix:
+                            ErrorFix(message, fix: "All tracks") { source = .mix; editor.transcribeCaptions(input: .mix) }
                         case .noAudio?: ErrorFix(message)
-                        case .noSpeech?: ErrorFix(message, fix: "Add caption") { editor.captionError = nil; editor.addCaption() }
-                        default: ErrorFix(message, fix: "Retry") { editor.transcribeCaptions(track: source) }
+                        case .noSpeech?: ErrorFix(message, fix: "Add caption") { focused = editor.addCaption() }
+                        default: ErrorFix(message, fix: "Retry") { editor.transcribeCaptions(input: source) }
                         }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Lines · \(p.captions.count)").font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
+                        Spacer()
+                        MiniPillButton(title: "Add at playhead") { focused = editor.addCaption() }
+                    }
+                    ForEach(p.captions) { line in
+                        CaptionRow(line: line, focused: $focused)
                     }
                 }
 
@@ -325,17 +344,6 @@ private struct EditorCaptionsPanel: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Lines").font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
-                        Spacer()
-                        Button { editor.addCaption() } label: { Image(systemName: "plus") }
-                            .buttonStyle(.plain).foregroundStyle(Theme.accent).iconLabel("Add caption")
-                    }
-                    ForEach(p.captions) { line in
-                        CaptionRow(line: line, focused: $focused)
-                    }
-                }
             }
             .padding(16)
         }
@@ -352,24 +360,39 @@ private struct CaptionRow: View {
     @State private var draft = ""
 
     var body: some View {
-        HStack(spacing: 6) {
-            Button(Timecode.short(line.start)) { editor.seek(line.start) }
-                .buttonStyle(.plain).font(Theme.Fonts.mono(11)).foregroundStyle(Theme.muted).frame(width: 34)
-                .accessibilityLabel("Jump to \(Timecode.short(line.start))").help("Jump to line")
-            TextField("", text: $draft)
-                .textFieldStyle(.roundedBorder).font(Theme.Fonts.body(12))
-                .accessibilityLabel("Caption line")
-                .focused(focused, equals: line.id)
-                .onSubmit { focused.wrappedValue = nil }
-                .onChange(of: draft) { _, v in
-                    if v.split(whereSeparator: \.isWhitespace).joined(separator: " ") != line.text {
-                        editor.editCaption(line.id, key: "text") { $0.retexted(v) }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Button(Timecode.short(line.start)) { editor.seek(line.start) }
+                    .buttonStyle(.plain).font(Theme.Fonts.mono(11)).foregroundStyle(Theme.muted).frame(width: 34)
+                    .accessibilityLabel("Jump to \(Timecode.short(line.start))").help("Jump to line")
+                TextField("", text: $draft)
+                    .textFieldStyle(.roundedBorder).font(Theme.Fonts.body(12))
+                    .accessibilityLabel("Caption line")
+                    .focused(focused, equals: line.id)
+                    .onSubmit { focused.wrappedValue = nil }
+                    .onChange(of: draft) { _, v in
+                        if v.split(whereSeparator: \.isWhitespace).joined(separator: " ") != line.text {
+                            editor.editCaption(line.id, key: "text") { $0.retexted(v) }
+                        }
                     }
+                Button { editor.deleteCaption(line.id) } label: { Image(systemName: "minus.circle") }
+                    .buttonStyle(.plain).foregroundStyle(Theme.muted).iconLabel("Delete line")
+            }
+            if focused.wrappedValue == line.id {
+                HStack {
+                    MiniPillButton(title: "Start here") {
+                        editor.editCaption(line.id) { $0.retimed(start: editor.time, end: $0.end) }
+                    }
+                    MiniPillButton(title: "End here") {
+                        editor.editCaption(line.id) { $0.retimed(start: $0.start, end: editor.time) }
+                    }.disabled(editor.time <= line.start)
+                    Text(String(format: "%.2fs", line.end - line.start)).font(Theme.Fonts.mono(11))
                 }
-            Button { editor.deleteCaption(line.id) } label: { Image(systemName: "minus.circle") }
-                .buttonStyle(.plain).foregroundStyle(Theme.muted).iconLabel("Delete line")
+            }
         }
-        .onChange(of: line.text, initial: true) { _, t in if focused.wrappedValue != line.id { draft = t } }
+        .onAppear { draft = line.text }
+        .onChange(of: line.text) { _, t in if focused.wrappedValue != line.id { draft = t } }
+        .onChange(of: focused.wrappedValue) { _, id in if id != line.id { draft = line.text } }
     }
 }
 

@@ -86,6 +86,7 @@ struct AudioInspectorView: View {
 
     private var chipText: String {
         if clip.isLinked {
+            if autoSync && a?.confidence == 0 { return "Unaligned" }
             return autoSync ? String(format: "Synced · %.1f ms", clip.edit.nudge * 1000)
                             : String(format: "Free · %+.2f s", (a?.offset ?? 0) + clip.edit.nudge)
         }
@@ -93,7 +94,9 @@ struct AudioInspectorView: View {
     }
 
     @ViewBuilder private var syncError: some View {
-        if let path = a?.masterPath, !FileManager.default.fileExists(atPath: path) {
+        if queue.failedLinks.contains(clip.id) {
+            ErrorFix("Couldn’t read that audio file.", fix: "Choose file…") { queue.pickMaster(for: clip.id) }
+        } else if let path = a?.masterPath, !FileManager.default.fileExists(atPath: path) {
             ErrorFix("Audio file missing.", fix: "Choose audio file…") { queue.pickMaster(for: clip.id) }
         } else if clip.isLinked, autoSync, let c = a?.confidence, c < syncConfidence {
             ErrorFix("Weak match.", fix: "Free edit") { autoSync = false }

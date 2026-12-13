@@ -526,33 +526,37 @@ final class ProjectEditor {
 
     // MARK: Captions
 
-    var isTranscribing: Bool { captionJob != nil }
+    var isTranscribing: Bool { captionStatus != nil }
+    private var captionToken = UUID()
 
     /// Auto captions from the timeline audio, or one track's (the face cam) so music on other tracks can't confuse it.
-    func transcribeCaptions(track: Int?) {
-        captionJob?.cancel()
+    func transcribeCaptions(input: Project.CaptionInput) {
+        cancelTranscribe()
         captionError = nil
-        var source = project
-        if let track { source.clips = source.clips.filter { $0.track == track } }
-        guard !source.clips.isEmpty else { captionError = Transcriber.Failure.noAudio; return }
-        let audio = source
+        let audio = project.captionAudio(input)
+        guard !audio.clips.isEmpty else { captionError = Transcriber.Failure.noAudio; return }
+        captionToken = UUID()
+        let token = captionToken
         let d = UserDefaults.standard
         let dictionary = (d.string(forKey: Prefs.dictionary) ?? Prefs.defaultDictionary)
             .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let model = Transcriber.model(d.string(forKey: Prefs.whisperModel))
-        let label = track.map { "V\($0 + 1)" } ?? "timeline audio"
+        let label = input.title
         captionStatus = ("Listening to \(label)…", 0)
         captionJob = Task {
             defer { if !Task.isCancelled { captionJob = nil; captionStatus = nil } }
             do {
                 let words = try await Transcriber.auto(label: label, vad: false, model: model, dictionary: dictionary,
                                                        pcm: { rate in try await Self.mixdown(audio, rate: rate) }) { [weak self = self] l, p in
-                    Task { @MainActor in if self?.captionJob != nil { self?.captionStatus = (l, p) } }
+                    Task { @MainActor in if self?.captionToken == token, self?.captionJob != nil { self?.captionStatus = (l, p) } }
                 }
                 guard !Task.isCancelled else { return }
                 let lines = Captions.group(words)
+                guard !lines.isEmpty else { throw Transcriber.Failure.noSpeech }
+                guard project.captionAudio(input).clips == audio.clips,
+                      Captions.canReplace(project.captions, snapshot: audio.captions, with: lines)
+                else { throw Transcriber.Failure.changed }
                 change { $0.captions = lines }
-                if lines.isEmpty { captionError = Transcriber.Failure.noSpeech }
             } catch is CancellationError {
             } catch {
                 Logger.app.error("editor transcription failed: \(String(describing: error), privacy: .public)")
@@ -567,9 +571,11 @@ final class ProjectEditor {
         captionStatus = nil
     }
 
-    func addCaption() {
+    @discardableResult func addCaption() -> CaptionLine.ID {
+        captionError = nil
         let line = Captions.manual("New caption", at: time)
         change { $0.captions = Captions.normalized($0.captions + [line]) }
+        return line.id
     }
 
     func editCaption(_ id: CaptionLine.ID, key: String? = nil, _ f: (CaptionLine) -> CaptionLine) {
@@ -683,6 +689,7 @@ final class ProjectEditor {
     /// Swaps in `p` with fresh history; `url` nil = untitled until the first edit.
     private func load(_ p: Project, at url: URL?) {
         cancelTranscribe()
+        captionError = nil
         player.pause()
         project = p
         self.url = url
