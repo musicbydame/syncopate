@@ -128,7 +128,7 @@ enum Captions {
     /// Words laid over [start, end] in proportion to their length.
     static func spread(_ parts: [String], from start: Double, to end: Double) -> [CaptionWord] {
         guard !parts.isEmpty else { return [] }
-        let span = max(end - start, 0.05 * Double(parts.count))
+        let span = max(end - start, 0.001)
         let weights = parts.map { Double(max($0.count, 2)) }
         let total = weights.reduce(0, +)
         var t = start
@@ -147,8 +147,16 @@ enum Captions {
     /// Keeps lines in time order and stops a line from running into the next one.
     static func normalized(_ lines: [CaptionLine]) -> [CaptionLine] {
         var out = lines.filter { !$0.words.isEmpty }.sorted { $0.start < $1.start }
-        for i in out.indices.dropLast() where out[i].end > out[i + 1].start {
-            out[i] = out[i].retimed(start: out[i].start, end: max(out[i].start + 0.1, out[i + 1].start))
+        for i in out.indices.dropFirst() {
+            // Two adds at a paused playhead must not hide the earlier line.
+            let previous = out[i - 1]
+            let start = max(previous.start + 0.1, out[i].start)
+            if start > out[i].start {
+                out[i] = out[i].retimed(start: start, end: out[i].end)
+            }
+            if previous.end > start {
+                out[i - 1] = previous.retimed(start: previous.start, end: start)
+            }
         }
         return out
     }

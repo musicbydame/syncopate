@@ -58,6 +58,11 @@ targets:
     # Engines are pure (no app state), so tests compile them directly; no host app needed.
     sources:
       - Tests
+      - Syncopate/App/Prefs.swift
+      - Syncopate/App/Log.swift
+      - Syncopate/Model/Clip.swift
+      - Syncopate/Model/ClipPipeline.swift
+      - Syncopate/Model/Transcriber.swift
       - Syncopate/Model/AudioSyncEngine.swift
       - Syncopate/Model/BeatGridAnalyzer.swift
       - Syncopate/Model/Captions.swift

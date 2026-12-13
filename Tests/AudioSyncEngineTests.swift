@@ -104,3 +104,14 @@ struct AudioSyncEngineTests {
         #expect(abs(tp - -20.0) < 0.2)
     }
 }
+
+@Test func manualMusicLinkWorksWithoutCameraAudio() async throws {
+    let folder = tempDir()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let master = folder.appendingPathComponent("live.wav")
+    try writeWAV(SyntheticAudio().render(rate: 44100, start: 2, seconds: 2), rate: 44100, to: master)
+    let result = await ClipPipeline.run(folder.appendingPathComponent("no-mic.mov"), duration: 2, master: master) { _ in }
+    #expect(result.masterPath == master.path)
+    #expect(result.offset == 0)
+    #expect(!result.peaks.isEmpty)
+}

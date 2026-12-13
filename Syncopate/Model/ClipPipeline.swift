@@ -32,14 +32,15 @@ enum ClipPipeline {
                     onSynced: @MainActor @Sendable (ClipAnalysis) -> Void) async -> ClipAnalysis {
         var a = ClipAnalysis()
         a.filmstrip = await filmstrip(url, duration: duration)
-        guard let scratch8k = try? await AudioSyncEngine.readMono(url, sampleRate: AudioSyncEngine.coarseRate),
-              !scratch8k.isEmpty else { return a }  // no camera audio: nothing to sync or analyze
+        let scratch8k = (try? await AudioSyncEngine.readMono(url, sampleRate: AudioSyncEngine.coarseRate)) ?? []
+        let hasReference = scratch8k.contains { abs($0) > 1e-5 }
+        guard hasReference || manual != nil else { return a }
         let rate = AudioSyncEngine.coarseRate
         let n8 = Int(duration * rate)
 
         let defaults = UserDefaults.standard
         let threshold = defaults.object(forKey: Prefs.syncConfidence) as? Double ?? Prefs.defaultSyncConfidence
-        let autoSync = defaults.object(forKey: Prefs.autoSync) as? Bool ?? true
+        let autoSync = hasReference && (defaults.object(forKey: Prefs.autoSync) as? Bool ?? true)
         var match: (master: URL, lag: Int, confidence: Double, master8k: [Float])?
         if let manual, let m8 = try? await AudioSyncEngine.readMono(manual, sampleRate: rate), !m8.isEmpty {
             // Free edit: master starts at 0 and the user slides it on the timeline.
@@ -70,7 +71,7 @@ enum ClipPipeline {
         }
 
         // Camera mic, 250 Hz high-passed for the Club blend (room bass would phase against the master's sub).
-        if let cam = try? await AudioSyncEngine.readMono(url, sampleRate: AudioSyncEngine.fineRate),
+        if hasReference, let cam = try? await AudioSyncEngine.readMono(url, sampleRate: AudioSyncEngine.fineRate),
            let out = try? cacheURL(for: url, "camera-hpf.caf"),
            (try? AudioSyncEngine.writeMonoCAF(AudioSyncEngine.highPass(cam), to: out)) != nil {
             a.cameraFiltered = out.path

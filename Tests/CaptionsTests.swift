@@ -120,3 +120,13 @@ private func w(_ t: String, _ s: Double, _ e: Double) -> CaptionWord { CaptionWo
         }
     }
 }
+
+@Test func coincidentManualLinesStayVisibleAndOrdered() {
+    let a = Captions.manual("first", at: 1)
+    let b = Captions.manual("second", at: 1)
+    let lines = Captions.normalized([a, b])
+    #expect(lines[0].end <= lines[1].start)
+    #expect(lines[1].end > lines[1].start)
+    let edited = lines[0].retexted("now with many words")
+    #expect(abs(edited.end - lines[0].end) < 0.00001)
+}
