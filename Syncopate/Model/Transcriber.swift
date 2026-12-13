@@ -247,10 +247,10 @@ enum Transcriber {
         guard let duration = clip.duration, duration > 0 else { throw Failure.noAudio }
         let src = source(for: clip)
         guard src.offset + duration > 0 else { throw Failure.noAudio }
-        return try await auto(label: src.label, vad: src.stem, model: m, dictionary: dictionary, pcm: { rate in
-            let all = try await AudioSyncEngine.readMono(src.url, sampleRate: rate, upTo: src.offset + duration)
-            return AudioSyncEngine.segment(all, start: Int((src.offset * rate).rounded()), count: Int(duration * rate))
+        let words = try await auto(label: src.label, vad: src.stem, model: m, dictionary: dictionary, pcm: { rate in
+            try await AudioSyncEngine.readMono(src.url, sampleRate: rate, from: src.offset, upTo: src.offset + duration)
         }, status: status)
+        return Captions.bounded(words, to: [max(0, -src.offset)..<duration])
     }
 
     private static func writeWAV16(_ x: [Float], rate: Double, to url: URL) throws {

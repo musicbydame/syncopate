@@ -551,7 +551,7 @@ final class ProjectEditor {
                     Task { @MainActor in if self?.captionToken == token, self?.captionJob != nil { self?.captionStatus = (l, p) } }
                 }
                 guard !Task.isCancelled else { return }
-                let lines = Captions.group(words)
+                let lines = Captions.group(Captions.bounded(words, to: audio.clips.map { $0.start..<$0.end }))
                 guard !lines.isEmpty else { throw Transcriber.Failure.noSpeech }
                 guard project.captionAudio(input).clips == audio.clips,
                       Captions.canReplace(project.captions, snapshot: audio.captions, with: lines)
@@ -616,7 +616,7 @@ final class ProjectEditor {
 
     /// Mono mix of the project's audio at `rate`, placed by timestamp so gaps between clips stay silent.
     nonisolated static func mixdown(_ p: Project, rate: Double) async throws -> [Float] {
-        let b = try await build(p)
+        let b = try await build(p, audioOnly: true)
         let tracks = try await b.composition.loadTracks(withMediaType: .audio)
         guard !tracks.isEmpty else { throw Transcriber.Failure.noAudio }
         let reader = try AVAssetReader(asset: b.composition)
@@ -805,7 +805,7 @@ final class ProjectEditor {
 
     /// One composition track per timeline track (clips on a track never overlap), so many clips stay cheap to decode.
     /// `size`/`fps` default to the 1080-wide preview canvas at 30 fps; export passes its own.
-    nonisolated static func build(_ p: Project, size: CGSize? = nil, fps: Int = 30) async throws -> Built {
+    nonisolated static func build(_ p: Project, size: CGSize? = nil, fps: Int = 30, audioOnly: Bool = false) async throws -> Built {
         let canvas = size ?? p.canvas
         func sec(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 60000) }
         let comp = AVMutableComposition()
@@ -833,7 +833,7 @@ final class ProjectEditor {
         for c in p.clips.filter(\.enabled).sorted(by: { $0.start < $1.start }) {
             let asset = AVURLAsset(url: URL(fileURLWithPath: c.path))
             sources.append(asset)
-            if c.hasVideo, let v = try await asset.loadTracks(withMediaType: .video).first {
+            if !audioOnly, c.hasVideo, let v = try await asset.loadTracks(withMediaType: .video).first {
                 guard let t = videoTracks[c.track] ?? comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
                 else { continue }
                 videoTracks[c.track] = t
@@ -870,6 +870,8 @@ final class ProjectEditor {
         }
         withExtendedLifetime(sources) {}
         mix.inputParameters = Array(params.values)
+
+        if audioOnly { return Built(composition: comp, video: AVMutableVideoComposition(), audio: mix) }
 
         // Instructions must tile the whole composition; cut wherever any clip starts or ends.
         let total = comp.duration

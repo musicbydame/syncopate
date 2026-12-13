@@ -156,3 +156,10 @@ private func w(_ t: String, _ s: Double, _ e: Double) -> CaptionWord { CaptionWo
     #expect(!Captions.canReplace(manual, snapshot: original, with: detected))
     #expect(Captions.canReplace(original, snapshot: original, with: detected))
 }
+
+@Test func recognitionStaysInsideMediaAndSkipsGaps() {
+    let words = [w("early", 0.84, 1.4), w("overlap", 1.9, 2.1), w("gap", 3, 3.5), w("late", 4, 5.1)]
+    #expect(Captions.bounded(words, to: [4..<5, 1..<2, 1.5..<2.5]) == [
+        w("early", 1, 1.4), w("overlap", 1.9, 2.1), w("late", 4, 5)
+    ])
+}

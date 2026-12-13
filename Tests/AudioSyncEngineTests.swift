@@ -115,3 +115,18 @@ struct AudioSyncEngineTests {
     #expect(result.offset == 0)
     #expect(!result.peaks.isEmpty)
 }
+
+@Test func captionWindowMatchesFullDecodeAtBothSpeechRates() async throws {
+    let dir = tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("music.wav")
+    try writeWAV(SyntheticAudio().render(rate: 44100, start: 1, seconds: 4), rate: 44100, to: url)
+    for rate in [16000.0, 48000.0] {
+        let full = try await AudioSyncEngine.readMono(url, sampleRate: rate)
+        for start in [-0.25, 1.75] {
+            let window = try await AudioSyncEngine.readMono(url, sampleRate: rate, from: start, upTo: start + 1)
+            let reference = AudioSyncEngine.segment(full, start: Int(start * rate), count: Int(rate))
+            #expect(window == reference)
+        }
+    }
+}

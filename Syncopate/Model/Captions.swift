@@ -92,6 +92,28 @@ enum CaptionPosition: String, CaseIterable, Codable, Sendable {
 }
 
 enum Captions {
+    /// A recognizer can put a word in padding or across a cut. Merge simultaneous
+    /// inputs first, then walk the ordered words and audible intervals together.
+    static func bounded(_ words: [CaptionWord], to spans: [Range<Double>]) -> [CaptionWord] {
+        var merged: [Range<Double>] = []
+        for span in spans.sorted(by: { $0.lowerBound < $1.lowerBound }) where !span.isEmpty {
+            if let last = merged.last, last.upperBound >= span.lowerBound {
+                merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, span.upperBound)
+            } else {
+                merged.append(span)
+            }
+        }
+        var index = 0
+        return words.compactMap { word in
+            while index < merged.count && merged[index].upperBound <= word.start { index += 1 }
+            guard index < merged.count else { return nil }
+            let start = max(word.start, merged[index].lowerBound)
+            let end = min(word.end, merged[index].upperBound)
+            guard start < end else { return nil }
+            return CaptionWord(text: word.text, start: start, end: end)
+        }
+    }
+
     static func canReplace(_ current: [CaptionLine], snapshot: [CaptionLine], with lines: [CaptionLine]) -> Bool {
         !lines.isEmpty && current == snapshot
     }

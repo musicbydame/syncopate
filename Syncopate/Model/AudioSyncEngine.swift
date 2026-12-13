@@ -23,12 +23,14 @@ enum AudioSyncEngine {
     // MARK: PCM
 
     /// Mono Float32 at `sampleRate` from the first audio track; AVAssetReader does the resample (e.g. 44.1 → 48 kHz).
-    /// Always reads from 0 so sample indices are exact time positions, even for compressed sources.
-    static func readMono(_ url: URL, sampleRate: Double, upTo end: Double? = nil) async throws -> [Float] {
+    /// Decode from zero for compressed sources, discarding samples before the requested window.
+    static func readMono(_ url: URL, sampleRate: Double, from start: Double = 0, upTo end: Double? = nil) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw SyncError.noAudio }
         let reader = try AVAssetReader(asset: asset)
-        if let end { reader.timeRange = CMTimeRange(start: .zero, end: CMTime(seconds: end, preferredTimescale: 48000)) }
+        // Give the resampler a short tail; stopping at exactly the requested end
+        // loses its final filter samples. The copy below trims to the exact limit.
+        if let end { reader.timeRange = CMTimeRange(start: .zero, end: CMTime(seconds: end + 0.05, preferredTimescale: 48000)) }
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
             AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
@@ -38,18 +40,25 @@ enum AudioSyncEngine {
         reader.add(out)
         guard reader.startReading() else { throw reader.error ?? SyncError.noAudio }
         var samples: [Float] = []
-        if let end, end > 0 { samples.reserveCapacity(Int(end * sampleRate)) }
+        let first = Int((start * sampleRate).rounded())
+        let limit = end.map { Int(($0 * sampleRate).rounded()) } ?? Int.max
         while let buf = out.copyNextSampleBuffer() {
             try Task.checkCancellation()
-            guard let block = CMSampleBufferGetDataBuffer(buf) else { continue }
-            let len = CMBlockBufferGetDataLength(block)
-            let count = len / 4
-            guard count > 0 else { continue }
-            let start = samples.count
-            samples.append(contentsOf: repeatElement(0, count: count))
-            samples.withUnsafeMutableBytes { raw in
-                _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count * 4, destination: raw.baseAddress! + start * 4)
+            guard let block = buf.dataBuffer else { continue }
+            let timestamp = buf.presentationTimeStamp.seconds
+            guard timestamp.isFinite else { throw SyncError.noAudio }
+            let at = Int((timestamp * sampleRate).rounded())
+            let lo = max(first, at)
+            let hi = min(limit, at + CMBlockBufferGetDataLength(block) / 4)
+            guard hi > lo else { continue }
+            if hi - first > samples.count {
+                samples.append(contentsOf: repeatElement(0, count: hi - first - samples.count))
             }
+            let result = samples.withUnsafeMutableBytes { raw in
+                CMBlockBufferCopyDataBytes(block, atOffset: (lo - at) * 4, dataLength: (hi - lo) * 4,
+                                           destination: raw.baseAddress! + (lo - first) * 4)
+            }
+            guard result == kCMBlockBufferNoErr else { throw SyncError.noAudio }
         }
         if reader.status == .failed { throw reader.error ?? SyncError.noAudio }
         return samples
