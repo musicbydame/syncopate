@@ -74,6 +74,9 @@ struct CaptionsInspectorView: View {
                 }
                 .transition(.opacity)
             }
+            if queue.failedLinks.contains(clip.id) {
+                ErrorFix("Couldn’t read that audio file.", fix: "Choose file…") { queue.pickMaster(for: clip.id) }
+            }
             if let error { error }
             else if let issue = queue.captionErrors[clip.id] { failed(issue) }
             HStack {

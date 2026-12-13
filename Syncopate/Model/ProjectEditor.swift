@@ -19,6 +19,7 @@ final class ProjectEditor {
     var zoom = 40.0
     /// Transcription in flight: what it's doing and 0…1.
     private(set) var captionStatus: (label: String, progress: Double)?
+    var captionInput = Project.CaptionInput.mix
     var captionError: (any Error)?
     /// True while a caption is being typed, so bare-key shortcuts (Space, Delete…) stay out of the way.
     var typing = false
@@ -690,6 +691,7 @@ final class ProjectEditor {
     private func load(_ p: Project, at url: URL?) {
         cancelTranscribe()
         captionError = nil
+        captionInput = .mix
         player.pause()
         project = p
         self.url = url

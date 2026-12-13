@@ -21,15 +21,15 @@ struct EditorWindowView: View {
                 .frame(height: 38)
                 .editorPanel()
             }
-            EditingWorkspace(railOpen: railOpen, inspectorOpen: inspectorOpen) {
+            EditingWorkspace(railOpen: railOpen, inspectorOpen: inspectorOpen, media: {
                 MediaBin()
-            } stage: {
+            }, stage: {
                 EditorStage()
-            } tools: {
+            }, tools: {
                 EditorInspector()
-            } tracks: {
+            }, tracks: {
                 EditorTimeline()
-            }
+            }, defaultHeight: 302)
         }
         .background(shortcuts)
     }
@@ -277,7 +277,10 @@ private struct EditorFXPanel: View {
 /// Auto captions for the whole edit: transcribe, style, position, and the line list to fix words.
 private struct EditorCaptionsPanel: View {
     @Environment(ProjectEditor.self) private var editor
-    @State private var source = Project.CaptionInput.mix
+    private var source: Project.CaptionInput {
+        get { editor.captionInput }
+        nonmutating set { editor.captionInput = newValue }
+    }
     @FocusState private var focused: CaptionLine.ID?
 
     var body: some View {
@@ -287,7 +290,7 @@ private struct EditorCaptionsPanel: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Listen to").font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
-                        Picker("", selection: $source) {
+                        Picker("", selection: Binding(get: { source }, set: { source = $0; editor.captionError = nil })) {
                             ForEach([Project.CaptionInput.mix, .camera, .music], id: \.self) { input in
                                 Text(input.title).tag(input)
                             }
@@ -299,7 +302,7 @@ private struct EditorCaptionsPanel: View {
                         .labelsHidden().pickerStyle(.menu)
                         .accessibilityLabel("Listen to")
                         .disabled(editor.isTranscribing)
-                        .onChange(of: p.tracks) { _, count in
+                        .onChange(of: p.tracks, initial: true) { _, count in
                             if case .track(let t) = source, t >= count { source = .mix }
                         }
                     }

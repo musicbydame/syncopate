@@ -99,14 +99,21 @@ In **Settings → Folders & Ingest → Cine3 renders → Connect Workspace**, ch
 
 ### Editor layout
 
-- **Top bar.** Breadcrumb of folder and clip, a collapsible queue (`⌘0`), and the Export button.
+- **Top bar.** Breadcrumb of folder and clip, a collapsible media rail (`⌘0`), a full-height inspector (`⌘9`), and the Export button.
 - **Stage.** A 9:16 preview with a transport bar and frame-accurate seeking. One `AVPlayer` drives the preview, timecode and playhead.
 - **Inspector.** Three tabs: **Audio**, **Captions** and **FX** (zoom punch, flash, shake, RGB split, mirror beats on the beat grid; color on the drop; VHS grain). Hook returns as a tab when it ships.
-- **Timeline.** Full width, with three lanes: **V1 Video** (filmstrip with drag-to-trim handles), **A1 Audio** (waveform, beat grid, drop, sync lock badge) and **T1 Captions** (each caption is a section: **+** adds one at the playhead, drag to move, drag an edge to retime, double-click to edit the text, right-click to delete). The ruler's tick spacing adapts to clip length.
+- **Timeline.** Drag the divider above the tracks to resize. Double-click it to reset. The Sync lanes are **FX Effects**, **V1 Video** (filmstrip with drag-to-trim handles), **A1 Audio** (waveform, beat grid, drop, sync lock badge) and **T1 Captions** (each caption is a section: **+** adds one at the playhead, drag to move, drag an edge to retime, double-click to edit the text, right-click to delete). The ruler's tick spacing adapts to clip length.
+
+### Captioning a live performance
+
+1. In **Sync → Captions → Listen to**, choose **Camera mic**, **Music file** or **Vocal stem**. Automatic prefers a stem, then linked music, then camera audio. Link music even if the camera recorded no sound. Use **Audio → Free edit** to align it by hand.
+2. In **Editor → Captions**, choose camera audio from video clips, music from audio-only clips, the mix, or one numbered track. Camera and music isolate the original recordings even when their timeline volume is zero. Disabled clips and freeze frames are skipped.
+3. Choose **Transcribe** or **Auto Captions**. On macOS 26 or later, Apple Speech runs first. An already installed Whisper model can retry if Apple fails or returns nothing. Recognition can miss sung words.
+4. Use **Add at playhead** anytime. Select a line to edit it, then use **Start here** and **End here** to retime it. Empty results and failed retries keep your existing captions. A successful redo replaces unchanged lines.
 
 ### Multi-track Editor window
 
-The reel window stays the auto-sync flow. For anything else, like a track breakdown cut from quick screen clips with a face cam on top, **Editor** (`⇧⌘E`) opens a second window with a free timeline:
+The reel window stays the auto-sync flow. For anything else, like a track breakdown cut from quick screen clips with a face cam on top, **Editor** (`⇧⌘E`) switches the same window to a free timeline:
 
 - Stacked video tracks (V1, V2, … with **+ Track**). Higher tracks draw on top. Every clip keeps its own audio.
 - Drag clips in from the Media bin or Finder onto any track. **+** (`⌘I`) lays picked clips end to end on V1.
@@ -129,7 +136,7 @@ Export (`⌘E`) in either window opens a small sheet: resolution (720p, 1080p, 1
 |---|---|
 | **Folders & Ingest** | Watched drop folder, audio files folder, cache location, auto-process |
 | **Audio & Sync** | Sync confidence threshold, studio camera-mic blend, live DJ room blend (250 Hz high-pass), loudness target (−14 / −12 LUFS or raw), true-peak ceiling |
-| **Captions** | Whisper model (base / small / medium), default caption preset, producer dictionary (`Ableton, CDJ, Serum, 808…`) so the gear names come out right |
+| **Captions** | Whisper model (base / small / turbo), default caption preset, producer dictionary (`Ableton, CDJ, Serum, 808…`) so the gear names come out right |
 | **Appearance** | Light, dark or system, safe-zone overlay, snap haptics, Copy diagnostics for bug reports |
 
 ## Design

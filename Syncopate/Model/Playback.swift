@@ -26,6 +26,8 @@ final class Playback {
 
     @ObservationIgnored private var composition: AVComposition?
     @ObservationIgnored private var compositionKey: String?
+    @ObservationIgnored private var requestedKey: String?
+    @ObservationIgnored private var loadID = UUID()
     @ObservationIgnored private var tracks: (master: CMPersistentTrackID?, hpf: CMPersistentTrackID?, camera: CMPersistentTrackID?)
     @ObservationIgnored private var lastVolumes: [CMPersistentTrackID: Float] = [:]
     @ObservationIgnored private var mixedTrim: [Double] = []
@@ -55,6 +57,8 @@ final class Playback {
 
     /// Call on every selection/edit change: rebuilds the composition only when sync inputs change, else just the mix.
     func update(_ clip: Clip?) async {
+        let request = UUID()
+        loadID = request
         let previous = self.clip
         self.clip = clip
         guard let clip, clip.duration != nil else {
@@ -62,31 +66,48 @@ final class Playback {
             player.removeAllItems()
             composition = nil
             compositionKey = nil
+            requestedKey = nil
+            tracks = (nil, nil, nil)
+            time = 0
             return
         }
         let a = clip.analysis
         let key = [clip.url.path, a?.masterPath ?? "-", "\(a?.offset ?? 0)", "\(clip.edit.nudge)", a?.cameraFiltered ?? "-"].joined(separator: "|")
+        requestedKey = key
         syncFX()
-        guard key != compositionKey || player.items().isEmpty else { return applyMix() }
+        if key == compositionKey, !player.items().isEmpty, !clip.isLinked || tracks.master != nil {
+            return applyMix()
+        }
 
-        let sameClip = previous?.id == clip.id
+        let sameClip = previous?.id == clip.id && previous?.duration != nil
         let resumeAt = sameClip ? time : clip.edit.trimIn
         let resume = sameClip && isPlaying
-        if !sameClip { monitor = .master; looping = false }
+        if !sameClip {
+            monitor = .master
+            looping = false
+            stopLooper()
+            player.removeAllItems()
+            composition = nil
+            compositionKey = nil
+            tracks = (nil, nil, nil)
+            time = resumeAt
+        }
         let comp: (AVComposition, (master: CMPersistentTrackID?, hpf: CMPersistentTrackID?, camera: CMPersistentTrackID?))
         do { comp = try await Self.buildComposition(clip) } catch {
             Logger.app.error("composition for \(clip.url.lastPathComponent, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             return
         }
-        guard self.clip?.id == clip.id else { return }  // superseded by a newer selection
-        (composition, tracks) = comp
+        guard loadID == request else { return }
         let state = fxState
         nonisolated(unsafe) let built = comp.0  // never mutated after build, as in export()
-        fxVideo = try? await AVMutableVideoComposition.videoComposition(with: built) { request in
+        let video = try? await AVMutableVideoComposition.videoComposition(with: built) { request in
             let (fx, clips, timing) = state.get()
             request.finish(with: FX.render(request.sourceImage, t: request.compositionTime.seconds, clips: clips, legacyFX: fx, timing: timing), context: nil)
         }
-        guard self.clip?.id == clip.id else { return }
+        guard loadID == request else { return }
+        (composition, tracks) = comp
+        fxVideo = video
+        if tracks.master == nil || tracks.camera == nil { monitor = .master }
         compositionKey = key
         lastVolumes = [:]
         reloadItem(at: resumeAt, play: resume)
@@ -118,12 +139,12 @@ final class Playback {
         }
         let camera = try await addAudio(clip.url, source: whole, at: .zero)
         var hpf: CMPersistentTrackID?
-        if let path = clip.analysis?.cameraFiltered { hpf = try await addAudio(URL(fileURLWithPath: path), source: whole, at: .zero) }
+        if let path = clip.analysis?.cameraFiltered { hpf = try? await addAudio(URL(fileURLWithPath: path), source: whole, at: .zero) }
         var master: CMPersistentTrackID?
         if let a = clip.analysis, let path = a.masterPath {
             // Master time = video time + offset + nudge; AVFoundation conforms the source rate, so no drift.
             let off = CMTime(seconds: a.offset + clip.edit.nudge, preferredTimescale: 48000)
-            master = try await addAudio(URL(fileURLWithPath: path), source: CMTimeRange(start: off, duration: duration), at: .zero)
+            master = try? await addAudio(URL(fileURLWithPath: path), source: CMTimeRange(start: off, duration: duration), at: .zero)
         }
         return (comp, (master, hpf, camera))
     }
@@ -198,7 +219,7 @@ final class Playback {
             p.setVolumeRamp(fromStartVolume: v, toEndVolume: 0, timeRange: CMTimeRange(start: CMTime(seconds: max(start + 0.01, end - 0.01), preferredTimescale: 48000), duration: fade))
             return p
         }
-        lastVolumes = targets
+        if !exporting { lastVolumes = targets }
         return m
     }
 
@@ -217,10 +238,21 @@ final class Playback {
 
     // MARK: Export
 
+    private enum ExportFailure: LocalizedError {
+        case loading, missingMusic
+        var errorDescription: String? {
+            switch self {
+            case .loading: "The preview isn’t ready. Wait for it to load and retry."
+            case .missingMusic: "The linked audio is unavailable or outside the clip. Relink, align or unlink it before exporting."
+            }
+        }
+    }
+
     /// Renders the loaded clip to ~/Movies/Syncopate Exports with the chosen export settings: center-crop fill like the preview,
     /// burned-in captions, and the synced mix (always the master, whatever A/B is monitoring). Sources are only read.
     func export(_ settings: ExportSettings) async throws -> URL {
-        guard let clip, let built = composition else { throw CocoaError(.fileReadUnknown) }
+        guard let clip, let built = composition, compositionKey == requestedKey else { throw ExportFailure.loading }
+        guard !clip.isLinked || tracks.master != nil else { throw ExportFailure.missingMusic }
         // Never mutated after build, so handing it to AVFoundation's export queues is safe.
         nonisolated(unsafe) let composition = built
         player.pause()
@@ -232,6 +264,9 @@ final class Playback {
 
         let size = settings.size(landscape: false)
         let edit = clip.edit
+        // Snapshot the mix and trims before the first suspension. The selected clip may change mid-export.
+        let trimIn = self.trimIn, trimOut = self.trimOut
+        let audio = mix(end: trimOut, switchAt: nil, exporting: true)
         let timing = Self.fxTiming(clip)
         let video = try await AVMutableVideoComposition.videoComposition(with: composition) { request in
             // sourceImage already has the track's rotation applied, origin at zero.
@@ -256,7 +291,6 @@ final class Playback {
         }
         video.renderSize = size
         video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(settings.fps))
-        let audio = mix(end: trimOut, switchAt: nil, exporting: true)
         try await Exporter.render(composition, video: video, audio: audio,
                                   timeRange: CMTimeRange(start: CMTime(seconds: trimIn, preferredTimescale: 600),
                                                          end: CMTime(seconds: trimOut, preferredTimescale: 600)),

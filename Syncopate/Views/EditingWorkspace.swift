@@ -8,14 +8,15 @@ struct EditingWorkspace<Media: View, Stage: View, Tools: View, Tracks: View>: Vi
     @ViewBuilder var stage: () -> Stage
     @ViewBuilder var tools: () -> Tools
     @ViewBuilder var tracks: () -> Tracks
-    @AppStorage("workspaceTimelineHeight") private var savedHeight = 236.0
+    @AppStorage("workspaceTimelineHeight") private var savedHeight = 0.0
+    var defaultHeight = 236.0
     @GestureState private var drag: CGFloat = 0
     @State private var hovering = false
 
     var body: some View {
         GeometryReader { geometry in
             let maximum = max(184, geometry.size.height - 326)
-            let base = min(maximum, max(184, savedHeight))
+            let base = min(maximum, max(184, savedHeight > 0 ? savedHeight : defaultHeight))
             let height = min(maximum, max(184, base - drag))
             HStack(spacing: 8) {
                 VStack(spacing: 0) {
@@ -37,7 +38,7 @@ struct EditingWorkspace<Media: View, Stage: View, Tools: View, Tracks: View>: Vi
                         .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                             .updating($drag) { value, state, _ in state = value.translation.height }
                             .onEnded { savedHeight = min(maximum, max(184, base - $0.translation.height)) })
-                        .onTapGesture(count: 2) { withAnimation(Theme.Motion.short) { savedHeight = 236 } }
+                        .onTapGesture(count: 2) { withAnimation(Theme.Motion.short) { savedHeight = 0 } }
                         .help("Drag to resize the timeline. Double-click to reset.")
                         .accessibilityLabel("Timeline height")
                         .accessibilityValue("\(Int(height)) points")
