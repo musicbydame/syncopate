@@ -208,3 +208,40 @@ struct Project: Codable, Hashable, Sendable {
         }
     }
 }
+
+extension Project {
+    enum CaptionInput: Hashable, Sendable {
+        case mix, camera, music, track(Int)
+
+        var title: String {
+            switch self {
+            case .mix: "All tracks"
+            case .camera: "Camera audio"
+            case .music: "Music files"
+            case .track(let t): "V\(t + 1) only"
+            }
+        }
+    }
+
+    /// Isolated inputs use the original recording, even when muted under the music.
+    func captionAudio(_ input: CaptionInput) -> Project {
+        var copy = self
+        copy.clips = clips.filter { clip in
+            guard clip.enabled, !clip.freeze else { return false }
+            switch input {
+            case .mix: return true
+            case .camera: return clip.hasVideo
+            case .music: return !clip.hasVideo
+            case .track(let t): return clip.track == t
+            }
+        }
+        if input == .camera || input == .music {
+            for i in copy.clips.indices {
+                copy.clips[i].volume = 1
+                copy.clips[i].fadeIn = 0
+                copy.clips[i].fadeOut = 0
+            }
+        }
+        return copy
+    }
+}

@@ -15,9 +15,10 @@ enum Transcriber {
     static func model(_ id: String?) -> Model { models.first { $0.id == id } ?? models[0] }
 
     enum Failure: LocalizedError {
-        case noCLI, noAudio, noSpeech, whisper(String)
+        case noCLI, noAudio, noSpeech, changed, whisper(String)
         var errorDescription: String? {
             switch self {
+            case .changed: "Edit changed. Kept your captions."
             case .noCLI: "Whisper needs Homebrew."
             case .noAudio: "No audio to transcribe."
             case .noSpeech: "No vocals found."
@@ -92,12 +93,24 @@ enum Transcriber {
         completed = true
     }
 
-    /// Which audio gets transcribed: a vocal stem beats the clean master, which beats the phone mic.
-    static func source(for clip: Clip) -> (url: URL, offset: Double, label: String) {
-        let offset = (clip.analysis?.offset ?? 0) + clip.edit.nudge
-        if let v = clip.edit.vocalPath { return (URL(fileURLWithPath: v), offset, "Vocal stem") }
-        if let m = clip.analysis?.masterPath { return (URL(fileURLWithPath: m), offset, "Synced audio file") }
-        return (clip.url, 0, "Camera mic")
+    struct Source: Equatable, Sendable {
+        let url: URL
+        let offset: Double
+        let label: String
+        let lyricsKey: String
+        var stem = false
+    }
+
+    static func source(for clip: Clip) -> Source {
+        let choice = clip.edit.captionSource
+        if choice != .camera, let path = clip.analysis?.masterPath {
+            let offset = (clip.analysis?.offset ?? 0) + clip.edit.nudge
+            if choice != .music, let stem = clip.edit.vocalPath {
+                return Source(url: URL(fileURLWithPath: stem), offset: offset, label: "Vocal stem", lyricsKey: path, stem: true)
+            }
+            return Source(url: URL(fileURLWithPath: path), offset: offset, label: "Music file", lyricsKey: path)
+        }
+        return Source(url: clip.url, offset: 0, label: "Camera mic", lyricsKey: clip.url.path)
     }
 
     /// Any 16 kHz mono audio through whisper. `vad` only for a vocal stem. Returned word times are seconds into `pcm`.
@@ -179,6 +192,7 @@ enum Transcriber {
             }
             return words
         }
+        defer { collect.cancel() }
         try await withTaskCancellationHandler {
             let file = try AVAudioFile(forReading: wav)
             if let last = try await analyzer.analyzeSequence(from: file) {
@@ -200,7 +214,18 @@ enum Transcriber {
                      pcm: @Sendable (Double) async throws -> [Float],
                      status: @escaping @Sendable (String, Double) -> Void) async throws -> [CaptionWord] {
         if #available(macOS 26, *) {
-            return try await transcribeOnDevice(pcm: pcm(48000), label: label, dictionary: dictionary, status: status)
+            let samples = try await pcm(48000)
+            let canRetry = cli != nil && hasModel(m)
+            do {
+                let words = try await transcribeOnDevice(pcm: samples, label: label, dictionary: dictionary, status: status)
+                if !words.isEmpty || !canRetry { return words }
+            } catch Failure.noAudio {
+                throw Failure.noAudio
+            } catch {
+                guard canRetry, !Task.isCancelled, !(error is CancellationError) else { throw error }
+            }
+            try Task.checkCancellation()
+            status("Retrying with local Whisper…", 0)
         }
         if cli == nil {
             status("Installing Whisper with Homebrew (once, a few minutes)", 0)
@@ -221,7 +246,7 @@ enum Transcriber {
         guard let duration = clip.duration, duration > 0 else { throw Failure.noAudio }
         let src = source(for: clip)
         guard src.offset + duration > 0 else { throw Failure.noAudio }
-        return try await auto(label: src.label, vad: clip.edit.vocalPath != nil, model: m, dictionary: dictionary, pcm: { rate in
+        return try await auto(label: src.label, vad: src.stem, model: m, dictionary: dictionary, pcm: { rate in
             let all = try await AudioSyncEngine.readMono(src.url, sampleRate: rate, upTo: src.offset + duration)
             return AudioSyncEngine.segment(all, start: Int((src.offset * rate).rounded()), count: Int(duration * rate))
         }, status: status)

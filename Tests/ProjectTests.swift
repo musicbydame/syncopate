@@ -81,3 +81,15 @@ private func clip(_ track: Int, _ start: Double, _ length: Double) -> TrackClip 
     #expect(Project.migrateLegacy(legacy, into: folder) == nil && fm.fileExists(atPath: legacy.path))
     #expect(Project.freeURL("Untitled", in: folder).lastPathComponent == "Untitled 2.syncopate")
 }
+
+@Test func captionInputsIsolateCameraOrMusicWithoutChangingEdit() {
+    var project = Project()
+    let camera = TrackClip(path: "mic.mov", track: 0, start: 0, sourceIn: 1, length: 3, sourceDuration: 4, volume: 0)
+    let music = TrackClip(path: "live.wav", track: 0, start: 4, sourceIn: 0, length: 2, sourceDuration: 2, hasVideo: false)
+    project.clips = [camera, music]
+    #expect(project.captionAudio(.camera).clips.map(\.volume) == [1])
+    #expect(project.captionAudio(.music).clips == [music])
+    #expect(project.captionAudio(.mix).clips == [camera, music])
+    #expect(project.captionAudio(.track(1)).clips.isEmpty)
+    #expect(project.clips.first?.volume == 0)
+}

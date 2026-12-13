@@ -130,3 +130,29 @@ private func w(_ t: String, _ s: Double, _ e: Double) -> CaptionWord { CaptionWo
     let edited = lines[0].retexted("now with many words")
     #expect(abs(edited.end - lines[0].end) < 0.00001)
 }
+
+@Test func captionSourcesRespectSyncAndRoundTrip() throws {
+    var clip = Clip(url: URL(fileURLWithPath: "/camera.mov"))
+    clip.analysis = ClipAnalysis(masterPath: "/live.wav", offset: 3)
+    clip.edit.nudge = -0.25
+    clip.edit.vocalPath = "/voice.wav"
+    #expect(Transcriber.source(for: clip).url.path == "/voice.wav")
+    clip.edit.captionSource = .music
+    #expect(Transcriber.source(for: clip).url.path == "/live.wav")
+    #expect(Transcriber.source(for: clip).offset == 2.75)
+    clip.edit.captionSource = .camera
+    let saved = try JSONEncoder().encode(clip.edit)
+    clip.edit = try JSONDecoder().decode(ClipEdit.self, from: saved)
+    #expect(Transcriber.source(for: clip).url == clip.url)
+    #expect(Transcriber.source(for: clip).offset == 0)
+    #expect(Transcriber.source(for: clip).lyricsKey == clip.url.path)
+}
+
+@Test func staleOrEmptyTranscriptsCannotEraseEdits() {
+    let original = [Captions.manual("original", at: 0)]
+    let manual = [Captions.manual("corrected", at: 0)]
+    let detected = [Captions.manual("detected", at: 0)]
+    #expect(!Captions.canReplace(original, snapshot: original, with: []))
+    #expect(!Captions.canReplace(manual, snapshot: original, with: detected))
+    #expect(Captions.canReplace(original, snapshot: original, with: detected))
+}

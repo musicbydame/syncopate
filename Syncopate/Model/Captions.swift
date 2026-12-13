@@ -92,6 +92,10 @@ enum CaptionPosition: String, CaseIterable, Codable, Sendable {
 }
 
 enum Captions {
+    static func canReplace(_ current: [CaptionLine], snapshot: [CaptionLine], with lines: [CaptionLine]) -> Bool {
+        !lines.isEmpty && current == snapshot
+    }
+
     static let maxChars = 18, maxWords = 4, maxGap = 0.55
     /// Words that lead into the next one; a length break never leaves them dangling at a line end.
     static let leadIns: Set<String> = ["a", "an", "the", "to", "of", "and", "or", "but", "in", "on", "at", "for", "with",

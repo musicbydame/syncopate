@@ -59,6 +59,8 @@ struct ClipEdit: Codable, Sendable, Hashable {
     var captionSize = 1.0
     /// Optional acapella/vocal stem, aligned like the master; transcribed instead of the full mix.
     var vocalPath: String?
+    enum CaptionSource: String, Codable, Sendable { case automatic, camera, music, stem }
+    var captionSource = CaptionSource.automatic
     var fx: Set<FX> = []
     /// Timed FX spans placed on the clip's FX lane (CapCut / TikTok style).
     var fxClips: [FXClip] = []
@@ -77,6 +79,7 @@ struct ClipEdit: Codable, Sendable, Hashable {
         blend = v(.blend, blend); loudness = v(.loudness, loudness); truePeak = v(.truePeak, truePeak)
         captions = v(.captions, captions); captionStyle = v(.captionStyle, captionStyle)
         captionPosition = v(.captionPosition, captionPosition); captionSize = v(.captionSize, captionSize)
+        captionSource = v(.captionSource, .automatic)
         vocalPath = v(.vocalPath, vocalPath)
         fx = v(.fx, fx); fxClips = v(.fxClips, fxClips); fxFromDrop = v(.fxFromDrop, fxFromDrop)
         fxIntensity = v(.fxIntensity, fxIntensity); fxSpeed = v(.fxSpeed, fxSpeed)
