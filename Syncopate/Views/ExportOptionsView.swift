@@ -28,7 +28,8 @@ struct ExportButton: View {
 
     private var options: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Export").font(Theme.Fonts.medium(15)).foregroundStyle(Theme.slate)
+            PanelHead("Export") { GlassChip(landscape ? "16:9" : "9:16", tone: .violet) }
+            Divider()
             row("Resolution") {
                 Picker("", selection: $settings.resolution) {
                     ForEach(ExportSettings.resolutions, id: \.0) { Text($0.1).tag($0.0) }
@@ -62,7 +63,9 @@ struct ExportButton: View {
             }
         }
         .padding(18)
-        .frame(width: 340)
+        .frame(width: 372)
+        .background(PanelSurface())
+        .animation(Theme.Motion.short, value: settings.codec)
         .pickerStyle(.menu)
         .labelsHidden()
     }
@@ -70,7 +73,7 @@ struct ExportButton: View {
     private func row<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {
         HStack {
             Text(label).font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted).frame(width: 84, alignment: .leading)
-            content()
+            content().accessibilityLabel(label)
         }
     }
 

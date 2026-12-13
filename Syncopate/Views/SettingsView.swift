@@ -38,34 +38,63 @@ struct SettingsView: View {
     @State private var copiedDiagnostics = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            // Hooks & AI stays hidden until hook suggestions ship.
-            EditorialTabBar(options: Tab.allCases.filter { $0 != .hooks }.map { ($0, $0.rawValue) }, selection: $tab)
-                .accessibilityLabel("Settings")
-            VStack(alignment: .leading, spacing: 16) {
-                switch tab {
-                case .autoEditor:
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            folderRow("Cine3 workspace", $workspace)
-                            AgentCLIControls()
-                        }
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Settings").font(Theme.Fonts.medium(18)).padding(10)
+                ForEach(Tab.allCases.filter { $0 != .hooks }, id: \.self) { item in
+                    Button {
+                        withAnimation(Theme.Motion.short) { tab = item }
+                    } label: {
+                        Label(item.rawValue, systemImage: symbol(item))
+                            .font(Theme.Fonts.medium(13))
+                            .foregroundStyle(tab == item ? Theme.slate : Theme.muted)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(tab == item ? Theme.accentTint : .clear))
+                            .contentShape(Rectangle())
                     }
-                case .folders: folders
-                case .audio: audio
-                case .captions: captions
-                case .hooks: hooks
-                case .appearance: appearance
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(tab == item ? .isSelected : [])
                 }
+                Spacer()
             }
+            .padding(10).frame(width: 186).editorPanel()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    PanelHead(tab.rawValue)
+                    Divider()
+                    switch tab {
+                    case .autoEditor:
+                        folderRow("Cine3 workspace", $workspace)
+                        AgentCLIControls()
+                    case .folders: folders
+                    case .audio: audio
+                    case .captions: captions
+                    case .hooks: hooks
+                    case .appearance: appearance
+                    }
+                }
+                .padding(22)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .editorPanel()
             .id(tab)
             .transition(.opacity)
-            .animation(Theme.Motion.enter, value: tab)
-            Spacer(minLength: 0)
         }
-        .padding(24)
-        .frame(width: 640, height: 460, alignment: .topLeading)
+        .padding(12)
+        .frame(width: 844, height: 486)
         .background(Glass.WindowBackdrop())
+    }
+
+    private func symbol(_ item: Tab) -> String {
+        switch item {
+        case .folders: "folder"
+        case .autoEditor: "scissors"
+        case .audio: "waveform"
+        case .captions: "captions.bubble"
+        case .hooks: "text.quote"
+        case .appearance: "circle.lefthalf.filled"
+        }
     }
 
     // MARK: Tabs
@@ -113,8 +142,12 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var captions: some View {
-        labeled("Whisper model (macOS 15 only)") {
+        labeled("Whisper model") {
             GlassSegmentBar(options: Transcriber.models.map { ($0.id, $0.title) }, selection: $whisperModel)
+        }
+        if #available(macOS 26, *) {
+            Text("Apple Speech runs first. If it fails or finds no words, Syncopate retries with the selected Whisper model when installed.")
+                .font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
         }
         labeled("Default preset") {
             Picker("", selection: $captionPreset) {

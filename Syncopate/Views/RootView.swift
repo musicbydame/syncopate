@@ -31,33 +31,7 @@ struct RootView: View {
                     TimelineView(clip: queue.selected, openInEditor: openInEditor)
                 }
             } else if mode == .autoEditor {
-                VStack(spacing: 16) {
-                    Text("Auto Editor").font(.title)
-                    if workspace.isEmpty {
-                        ErrorFix("No Cine3 workspace.", fix: "Choose folder…") { chooseWorkspace() }.frame(maxWidth: 360)
-                    } else {
-                        Text(workspace).textSelection(.enabled)
-                    }
-                    Text("Append up to three seconds from the middle of each video in raws/, in filename order.")
-                    Button("Build Rough Cut") { buildCut() }
-                        .disabled(workspace.isEmpty || editor.buildingCut)
-                    AgentCLIControls().fixedSize(horizontal: false, vertical: true)
-                    SettingsLink { Text("Settings…") }
-                    if editor.buildingCut { ProgressView() }
-                    if let message = editor.cutStatus {
-                        if !editor.cutFailed {
-                            Text(message)
-                        } else if FileManager.default.fileExists(atPath: workspace + "/raws") {
-                            ErrorFix(message, fix: "Show in Finder") {
-                                NSWorkspace.shared.open(URL(fileURLWithPath: workspace + "/raws", isDirectory: true))
-                            }.frame(maxWidth: 360)
-                        } else {
-                            ErrorFix(message, fix: "Choose folder…") { chooseWorkspace() }.frame(maxWidth: 360)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .editorPanel()
+                autoEditor
             } else {
                 EditorWindowView(railOpen: railOpen, inspectorOpen: inspectorOpen)
             }
@@ -91,6 +65,53 @@ struct RootView: View {
             if m != .sync { playback.player.pause() }
             if m != .editor { editor.player.pause() }
         }
+    }
+
+    private var autoEditor: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 18) {
+                PanelHead("Rough cut") {
+                    SettingsLink { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
+                }
+                Divider()
+                Label("Cine3 workspace", systemImage: "folder")
+                    .font(Theme.Fonts.medium(14))
+                Text(workspace.isEmpty ? "Choose a folder containing raws/." : workspace)
+                    .font(Theme.Fonts.mono(12)).foregroundStyle(Theme.muted)
+                    .textSelection(.enabled)
+                MiniPillButton(title: "Choose folder…") { chooseWorkspace() }
+                Divider()
+                Text("Append up to three seconds from the middle of each video in raws/, in filename order.")
+                    .font(Theme.Fonts.body(14)).foregroundStyle(Theme.muted)
+                GlassOrbButton(title: "Build Rough Cut", systemImage: "scissors", primary: true,
+                               disabled: workspace.isEmpty || editor.buildingCut) { buildCut() }
+                if editor.buildingCut { ProgressView() }
+                if let message = editor.cutStatus {
+                    if !editor.cutFailed {
+                        Text(message)
+                        MiniPillButton(title: "Open Editor") { withAnimation(Theme.Motion.short) { mode = .editor } }
+                    } else if FileManager.default.fileExists(atPath: workspace + "/raws") {
+                        ErrorFix(message, fix: "Show in Finder") {
+                            NSWorkspace.shared.open(URL(fileURLWithPath: workspace + "/raws", isDirectory: true))
+                        }
+                    } else {
+                        ErrorFix(message, fix: "Choose folder…") { chooseWorkspace() }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(24).frame(width: 390).editorPanel()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    PanelHead("Agent connection")
+                    Divider()
+                    AgentCLIControls()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(24)
+            }.editorPanel()
+        }
+        .foregroundStyle(Theme.slate)
+        .animation(Theme.Motion.short, value: editor.buildingCut)
     }
 
     private func buildCut() {
