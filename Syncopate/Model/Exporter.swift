@@ -51,17 +51,45 @@ struct ExportSettings: Codable, Hashable, Sendable {
 
 /// Reader → writer render, so bitrate, codec and frame rate are real choices (AVAssetExportSession only has presets).
 enum Exporter {
-    @MainActor static func render(_ asset: AVAsset, video: AVVideoComposition, audio: AVAudioMix?, timeRange: CMTimeRange,
+    /// Returns a non-clobbering export URL inside `folder` ("Base.mp4", "Base 2.mp4", ...).
+    static func freeURL(in folder: URL, base: String, ext: String) -> URL {
+        let clean = base.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
+        let stem = clean.isEmpty ? "Export" : clean
+        var candidate = folder.appendingPathComponent("\(stem).\(ext)")
+        var n = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent("\(stem) \(n).\(ext)")
+            n += 1
+        }
+        return candidate
+    }
+
+    /// Immutable render inputs transferred across isolation boundaries after composition build.
+    struct Inputs: @unchecked Sendable {
+        let asset: AVAsset
+        let video: AVVideoComposition
+        let audio: AVAudioMix?
+    }
+
+    static func render(_ inputs: Inputs, timeRange: CMTimeRange,
                        settings: ExportSettings, to url: URL, overlay: (@MainActor @Sendable (Double) -> CGImage?)? = nil,
                        progress: @escaping @Sendable (Double) -> Void) async throws {
-        try? FileManager.default.removeItem(at: url)
+        let asset = inputs.asset
+        let video = inputs.video
+        let audio = inputs.audio
+        // Render into a sibling temp file first so cancellation or failure never destroys an existing export.
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tmp = dir.appendingPathComponent(".\(url.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).\(settings.fileExtension)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
         let reader = try AVAssetReader(asset: asset)
         reader.timeRange = timeRange
-        let writer = try AVAssetWriter(outputURL: url, fileType: settings.fileType)
+        let writer = try AVAssetWriter(outputURL: tmp, fileType: settings.fileType)
         writer.shouldOptimizeForNetworkUse = true  // moov atom first, so uploads can start playing right away
         let size = video.renderSize
 
-        var pumps: [(AVAssetReaderOutput, AVAssetWriterInput)] = []
+        var pumps: [(AVAssetReaderOutput, AVAssetWriterInput, Bool)] = []
         var adaptor: AVAssetWriterInputPixelBufferAdaptor?
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
         if !videoTracks.isEmpty {
@@ -79,7 +107,7 @@ enum Exporter {
             if settings.codec != .prores { out_[AVVideoCompressionPropertiesKey] = props }
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: out_)
             input.expectsMediaDataInRealTime = false
-            pumps.append((out, input))
+            pumps.append((out, input, overlay != nil))
             if overlay != nil {
                 adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
                     kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -100,9 +128,9 @@ enum Exporter {
                    AVLinearPCMBitDepthKey: 24, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false]
                 : [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 320_000])
             input.expectsMediaDataInRealTime = false
-            pumps.append((out, input))
+            pumps.append((out, input, false))
         }
-        for (out, input) in pumps {
+        for (out, input, _) in pumps {
             out.alwaysCopiesSampleData = false
             guard reader.canAdd(out), writer.canAdd(input) else { throw CocoaError(.featureUnsupported) }
             reader.add(out)
@@ -112,45 +140,74 @@ enum Exporter {
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: timeRange.start)
 
-        let job = Job(reader: reader, writer: writer)
-        nonisolated(unsafe) let stamp = adaptor  // only used on the video queue
-        // No color management: frames go out exactly as the compositor made them.
-        let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+        let job = Job()
+        nonisolated(unsafe) let adaptorRef = adaptor
         try await withTaskCancellationHandler {
             try await withThrowingTaskGroup(of: Void.self) { group in
-                for (i, (out, input)) in pumps.enumerated() {
-                    nonisolated(unsafe) let (out, input) = (out, input)  // each pair is only touched on its own queue
-                    group.addTask {
-                        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-                            let gate = Once()
-                            input.requestMediaDataWhenReady(on: DispatchQueue(label: "syncopate.export.\(i)")) {
-                                while !gate.done, input.isReadyForMoreMediaData {
-                                    guard !job.cancelled, let buf = out.copyNextSampleBuffer() else {
-                                        if gate.finish() { input.markAsFinished(); c.resume() }
-                                        return
+                for (i, (out, input, usesOverlay)) in pumps.enumerated() {
+                    nonisolated(unsafe) let (out, input) = (out, input)
+                    if usesOverlay, let overlay, let stamp = adaptorRef {
+                        nonisolated(unsafe) let stamp = stamp
+                        group.addTask {
+                            // No color management: frames go out exactly as the compositor made them.
+                            let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+                            var lastReported = -1.0
+                            while !job.cancelled {
+                                while !job.cancelled && !input.isReadyForMoreMediaData {
+                                    try? await Task.sleep(for: .milliseconds(2))
+                                }
+                                if job.cancelled { break }
+                                guard let buf = out.copyNextSampleBuffer() else { break }
+                                if i == 0, input.mediaType == .video, timeRange.duration.seconds > 0 {
+                                    let p = min(1, max(0, (buf.presentationTimeStamp - timeRange.start).seconds / timeRange.duration.seconds))
+                                    if p - lastReported >= 0.005 || p >= 0.999 {
+                                        lastReported = p
+                                        progress(p)
                                     }
-                                    if i == 0, input.mediaType == .video, timeRange.duration.seconds > 0 {
-                                        let t = (buf.presentationTimeStamp - timeRange.start).seconds
-                                        progress(min(1, max(0, t / timeRange.duration.seconds)))
-                                    }
-                                    let ok: Bool
-                                    if let stamp, let overlay, input.mediaType == .video, let src = buf.imageBuffer, let pool = stamp.pixelBufferPool {
-                                        let t = buf.presentationTimeStamp
-                                        let top = DispatchQueue.main.sync { MainActor.assumeIsolated { overlay(t.seconds) } }
-                                        var dst: CVPixelBuffer?
-                                        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &dst)
+                                }
+                                let t = buf.presentationTimeStamp
+                                let top = await MainActor.run { overlay(t.seconds) }
+                                if job.cancelled { break }
+                                let ok: Bool
+                                if let top, let src = buf.imageBuffer, let pool = stamp.pixelBufferPool {
+                                    var dst: CVPixelBuffer?
+                                    CVPixelBufferPoolCreatePixelBuffer(nil, pool, &dst)
+                                    if let dst {
                                         let base = CIImage(cvPixelBuffer: src)
-                                        if let dst {
-                                            ci.render(top.map { CIImage(cgImage: $0).composited(over: base) } ?? base, to: dst)
-                                            ok = stamp.append(dst, withPresentationTime: t)
-                                        } else { ok = false }
-                                    } else {
-                                        ok = input.append(buf)
-                                    }
-                                    if !ok {
-                                        job.cancel()
-                                        if gate.finish() { input.markAsFinished(); c.resume() }
-                                        return
+                                        ci.render(CIImage(cgImage: top).composited(over: base), to: dst)
+                                        ok = stamp.append(dst, withPresentationTime: t)
+                                    } else { ok = false }
+                                } else {
+                                    // No active caption on this frame: append original sample buffer with zero extra copy.
+                                    ok = input.append(buf)
+                                }
+                                if !ok {
+                                    job.cancel()
+                                    break
+                                }
+                            }
+                            input.markAsFinished()
+                        }
+                    } else {
+                        group.addTask {
+                            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                                let gate = Once()
+                                let prog = ProgressThrottle()
+                                input.requestMediaDataWhenReady(on: DispatchQueue(label: "syncopate.export.\(i)")) {
+                                    while !gate.done, input.isReadyForMoreMediaData {
+                                        guard !job.cancelled, let buf = out.copyNextSampleBuffer() else {
+                                            if gate.finish() { input.markAsFinished(); c.resume() }
+                                            return
+                                        }
+                                        if i == 0, input.mediaType == .video, timeRange.duration.seconds > 0 {
+                                            let p = min(1, max(0, (buf.presentationTimeStamp - timeRange.start).seconds / timeRange.duration.seconds))
+                                            if prog.shouldReport(p) { progress(p) }
+                                        }
+                                        if !input.append(buf) {
+                                            job.cancel()
+                                            if gate.finish() { input.markAsFinished(); c.resume() }
+                                            return
+                                        }
                                     }
                                 }
                             }
@@ -161,25 +218,39 @@ enum Exporter {
             }
         } onCancel: { job.cancel() }
 
+        // All pump tasks have stopped touching `reader`, so calling `cancelReading()` here is thread-safe.
         if job.cancelled || reader.status == .failed || writer.status == .failed {
+            reader.cancelReading()
             let error = writer.error ?? reader.error ?? CancellationError()
             if !(error is CancellationError) { Logger.app.error("export failed: \(String(describing: error), privacy: .public)") }
             writer.cancelWriting()
-            try? FileManager.default.removeItem(at: url)
             throw error
         }
         await writer.finishWriting()
         if let error = writer.error { throw error }
+        if FileManager.default.fileExists(atPath: url.path) {
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
+        } else {
+            try FileManager.default.moveItem(at: tmp, to: url)
+        }
     }
 
     private final class Job: @unchecked Sendable {
         private let lock = NSLock()
         private var stopped = false
-        nonisolated(unsafe) let reader: AVAssetReader
-        nonisolated(unsafe) let writer: AVAssetWriter
-        init(reader: AVAssetReader, writer: AVAssetWriter) { self.reader = reader; self.writer = writer }
         var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
-        func cancel() { lock.lock(); stopped = true; lock.unlock(); reader.cancelReading() }
+        func cancel() { lock.lock(); stopped = true; lock.unlock() }
+    }
+
+    private final class ProgressThrottle: @unchecked Sendable {
+        private let lock = NSLock()
+        private var last = -1.0
+        func shouldReport(_ p: Double) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard p - last >= 0.005 || p >= 0.999 else { return false }
+            last = p
+            return true
+        }
     }
 
     private final class Once: @unchecked Sendable {

@@ -1059,14 +1059,17 @@ final class ProjectEditor {
 
     /// Renders the timeline (or a selected sub-range) to ~/Movies/Syncopate Exports.
     func export(_ settings: ExportSettings, range: CMTimeRange? = nil, namePrefix: String = "Edit") async throws -> URL {
+        guard exportProgress == nil else {
+            throw NSError(domain: "Syncopate", code: 1, userInfo: [NSLocalizedDescriptionKey: "An export is already running."])
+        }
         player.pause()
         exportProgress = 0
         defer { exportProgress = nil }
         let folder = URL(fileURLWithPath: Prefs.home + "/Movies/Syncopate Exports", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let stamp = Date().formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)",
+        let stamp = Date().formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)",
                                                timeZone: .current, calendar: .current))
-        let out = folder.appendingPathComponent("\(namePrefix) \(stamp).\(settings.fileExtension)")
+        let out = Exporter.freeURL(in: folder, base: "\(namePrefix) \(stamp)", ext: settings.fileExtension)
         let size = settings.size(landscape: project.landscape)
         let b = try await Self.build(project, size: size, fps: settings.fps)
         let project = project
@@ -1074,7 +1077,8 @@ final class ProjectEditor {
         var overlay: (@MainActor @Sendable (Double) -> CGImage?)?
         if !project.captions.isEmpty { overlay = { @MainActor @Sendable t in Self.captionFrame(project, size: size, time: t) } }
         let timeRange = range ?? CMTimeRange(start: .zero, duration: b.composition.duration)
-        try await Exporter.render(b.composition, video: b.video, audio: b.audio,
+        let inputs = Exporter.Inputs(asset: b.composition, video: b.video, audio: b.audio)
+        try await Exporter.render(inputs,
                                   timeRange: timeRange,
                                   settings: settings, to: out, overlay: overlay) { [weak self] p in Task { @MainActor in self?.exportProgress = p } }
         return out

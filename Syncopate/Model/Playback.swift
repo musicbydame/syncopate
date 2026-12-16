@@ -112,6 +112,7 @@ final class Playback {
             let e = request.sourceImage.extent
             let scale = max(previewSize.width / max(e.width, 1), previewSize.height / max(e.height, 1))
             let cropped = request.sourceImage
+                .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
                 .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
                 .transformed(by: CGAffineTransform(translationX: (previewSize.width - e.width * scale) / 2,
                                                    y: (previewSize.height - e.height * scale) / 2))
@@ -258,11 +259,12 @@ final class Playback {
     // MARK: Export
 
     private enum ExportFailure: LocalizedError {
-        case loading, missingMusic
+        case loading, missingMusic, busy
         var errorDescription: String? {
             switch self {
             case .loading: "The preview isn’t ready. Wait for it to load and retry."
             case .missingMusic: "The linked audio is unavailable or outside the clip. Relink, align or unlink it before exporting."
+            case .busy: "An export is already running."
             }
         }
     }
@@ -270,6 +272,7 @@ final class Playback {
     /// Renders the loaded clip to ~/Movies/Syncopate Exports with the chosen export settings: center-crop fill like the preview,
     /// burned-in captions, and the synced mix (always the master, whatever A/B is monitoring). Sources are only read.
     func export(_ settings: ExportSettings) async throws -> URL {
+        guard exportProgress == nil else { throw ExportFailure.busy }
         guard let clip, let built = composition, compositionKey == requestedKey else { throw ExportFailure.loading }
         guard !clip.isLinked || tracks.master != nil else { throw ExportFailure.missingMusic }
         // Never mutated after build, so handing it to AVFoundation's export queues is safe.
@@ -279,7 +282,7 @@ final class Playback {
         defer { exportProgress = nil }
         let folder = URL(fileURLWithPath: Prefs.home + "/Movies/Syncopate Exports", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let out = folder.appendingPathComponent("\(clip.name) reel.\(settings.fileExtension)")
+        let out = Exporter.freeURL(in: folder, base: "\(clip.name) reel", ext: settings.fileExtension)
 
         let size = settings.size(landscape: false)
         let edit = clip.edit
@@ -288,35 +291,35 @@ final class Playback {
         let audio = mix(end: trimOut, switchAt: nil, exporting: true)
         let timing = Self.fxTiming(clip)
         let video = try await AVMutableVideoComposition.videoComposition(with: composition) { request in
-            // sourceImage already has the track's rotation applied, origin at zero.
             let e = request.sourceImage.extent
-            let s = max(size.width / e.width, size.height / e.height)
+            let s = max(size.width / max(e.width, 1), size.height / max(e.height, 1))
             let cropped = request.sourceImage
+                .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
                 .transformed(by: CGAffineTransform(scaleX: s, y: s))
                 .transformed(by: CGAffineTransform(translationX: (size.width - e.width * s) / 2, y: (size.height - e.height * s) / 2))
                 .cropped(to: CGRect(origin: .zero, size: size))
             let t = request.compositionTime.seconds  // composition time == clip time
             let fill = FX.render(cropped, t: t, clips: edit.fxClips, legacyFX: edit.fx, timing: timing)
-            guard !edit.captions.isEmpty,
-                  Captions.active(in: edit.captions, style: edit.captionStyle, at: t) != nil else {
-                return request.finish(with: fill, context: nil)
-            }
-            nonisolated(unsafe) let request = request
-            // CaptionOverlay is a pure function of time, so rendering it per frame matches the preview exactly.
-            Task { @MainActor in
+            request.finish(with: fill, context: nil)
+        }
+        video.renderSize = size
+        video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(settings.fps))
+        var overlay: (@MainActor @Sendable (Double) -> CGImage?)?
+        if !edit.captions.isEmpty {
+            overlay = { @MainActor @Sendable t in
+                guard Captions.active(in: edit.captions, style: edit.captionStyle, at: t) != nil else { return nil }
                 let r = ImageRenderer(content: CaptionOverlay(lines: edit.captions, style: edit.captionStyle, position: edit.captionPosition,
                                                               size: edit.captionSize, time: t)
                     .frame(width: size.width, height: size.height))
                 r.scale = 1
-                request.finish(with: r.cgImage.map { CIImage(cgImage: $0).composited(over: fill) } ?? fill, context: nil)
+                return r.cgImage
             }
         }
-        video.renderSize = size
-        video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(settings.fps))
-        try await Exporter.render(composition, video: video, audio: audio,
+        let inputs = Exporter.Inputs(asset: composition, video: video, audio: audio)
+        try await Exporter.render(inputs,
                                   timeRange: CMTimeRange(start: CMTime(seconds: trimIn, preferredTimescale: 600),
                                                          end: CMTime(seconds: trimOut, preferredTimescale: 600)),
-                                  settings: settings, to: out) { [weak self] p in Task { @MainActor in self?.exportProgress = p } }
+                                  settings: settings, to: out, overlay: overlay) { [weak self] p in Task { @MainActor in self?.exportProgress = p } }
         return out
     }
 

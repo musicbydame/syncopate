@@ -69,6 +69,7 @@ targets:
       - Syncopate/Model/FX.swift
       - Syncopate/Model/Project.swift
       - Syncopate/Model/Preset.swift
+      - Syncopate/Model/Exporter.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.syncopate.app.tests
