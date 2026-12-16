@@ -3,5 +3,5 @@ build/
 DerivedData/
 .DS_Store
 # Local design explorations (public repo; may hold reference art)
-design/mockups/icon/
+design/mockups/
 design/final/syncopate-icon-transparent.png
