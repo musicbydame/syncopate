@@ -36,6 +36,9 @@ final class ProjectEditor {
     var captionError: (any Error)?
     /// Copied clips for ⌘C / ⌘V, preserving relative start offsets and tracks.
     private(set) var clipboard: [TrackClip] = []
+    /// Active multicam angles for live 1–4 angle switching in Editor mode.
+    private(set) var multicamAngles: [MulticamAngle] = []
+    private(set) var multicamOrigin = 0.0
 
     @ObservationIgnored private var undoStack: [Project] = []
     @ObservationIgnored private var redoStack: [Project] = []
@@ -206,6 +209,44 @@ final class ProjectEditor {
             }
             selection = addedIDs
             seek(startAt)
+        }
+    }
+
+    /// Loads a synced multicam beat-cut project and stores its angles for live 1–4 switching.
+    func loadMulticam(_ built: (project: Project, timelineOrigin: Double), angles: [MulticamAngle]) {
+        multicamAngles = angles
+        multicamOrigin = built.timelineOrigin
+        change { $0 = built.project }
+        clearSelection()
+        seek(0)
+    }
+
+    /// Live multicam angle switch (keys 1–4): splits V1 at the playhead and swaps the outgoing segment to `angleIndex`.
+    func switchMulticamAngle(_ angleIndex: Int) {
+        guard angleIndex >= 0, angleIndex < multicamAngles.count else { return }
+        let angle = multicamAngles[angleIndex]
+        let t = time
+        let masterT = multicamOrigin + t
+        guard masterT >= angle.offset, masterT < angle.offset + angle.duration - 0.1 else { return }
+        change { p in
+            if let hit = p.clips.first(where: { $0.track == 0 && $0.hasVideo && $0.start <= t && t < $0.end }) {
+                let targetID: TrackClip.ID
+                if t > hit.start + 0.1, t < hit.end - 0.1, let rightID = p.split(hit.id, at: t) {
+                    targetID = rightID
+                } else {
+                    targetID = hit.id
+                }
+                if let i = p.clips.firstIndex(where: { $0.id == targetID }) {
+                    let segMasterStart = multicamOrigin + p.clips[i].start
+                    let maxLen = max(0.1, (angle.offset + angle.duration) - segMasterStart)
+                    p.clips[i].path = angle.url.path
+                    p.clips[i].sourceIn = max(0, segMasterStart - angle.offset)
+                    p.clips[i].sourceDuration = angle.duration
+                    p.clips[i].aspect = angle.aspect
+                    p.clips[i].length = min(p.clips[i].length, maxLen)
+                    p.clips[i].labelColor = MulticamSync.angleColors[angleIndex % MulticamSync.angleColors.count]
+                }
+            }
         }
     }
 

@@ -3,13 +3,23 @@ import SwiftUI
 /// Left zone: the Drop Queue as a 2-column media grid with status labels.
 struct QueueRail: View {
     @Environment(DropQueue.self) private var queue
+    @Environment(ProjectEditor.self) private var editor
+    @Environment(AppRouter.self) private var router
     @AppStorage(Prefs.watchFolder) private var watchFolder = Prefs.defaultWatchFolder
     var openInEditor: (Clip) -> Void = { _ in }
+    @State private var showMulticam = false
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PanelHead("Drop Queue") {
+                Button { showMulticam = true } label: {
+                    Image(systemName: "video.badge.plus").font(.system(size: 13, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(queue.clips.count >= 2 ? Theme.accent : Theme.muted)
+                .disabled(queue.clips.count < 2)
+                .iconLabel("Multicam Beat-Cut Sync")
                 Button { queue.pickFiles() } label: {
                     Image(systemName: "plus").font(.system(size: 13, weight: .medium))
                 }
@@ -25,6 +35,12 @@ struct QueueRail: View {
             }
             .padding(.horizontal, 16)
             .frame(height: 50)
+            .sheet(isPresented: $showMulticam) {
+                MulticamSyncSheet { built, angles in
+                    editor.loadMulticam(built, angles: angles)
+                    withAnimation(Theme.Motion.short) { router.mode = .editor }
+                }
+            }
             Divider().overlay(Theme.line)
 
             HStack(spacing: 6) {
@@ -159,5 +175,157 @@ struct ClipStatus: View {
         }())
         .contentTransition(.opacity)
         .animation(Theme.Motion.short, value: status)
+    }
+}
+
+/// Sheet to lock 2–4 Drop Queue camera angles to one clean audio track and generate beat-synced cuts into Editor.
+private struct MulticamSyncSheet: View {
+    @Environment(DropQueue.self) private var queue
+    @Environment(\.dismiss) private var dismiss
+    var onComplete: ((project: Project, timelineOrigin: Double), [MulticamAngle]) -> Void
+
+    @State private var picked: [URL] = []
+    @State private var master: URL?
+    @State private var pacing: MulticamPacing = .twoBars
+    @State private var doubleOnDrop = true
+    @State private var running = false
+    @State private var progress = 0.0
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            PanelHead("Multicam Beat-Cut Sync") {
+                GlassChip("\(picked.count)/4 angles", tone: picked.count >= 2 ? .mint : .neutral)
+            }
+            Divider().overlay(Theme.line)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("1. Pick 2–4 camera angles from Drop Queue")
+                    .font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(queue.clips) { clip in
+                            let idx = picked.firstIndex(of: clip.url)
+                            Button { toggle(clip.url) } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: idx != nil ? "checkmark.square.fill" : "square")
+                                        .foregroundStyle(idx != nil ? Theme.accent : Theme.muted)
+                                    Text(clip.url.lastPathComponent)
+                                        .font(Theme.Fonts.body(13)).foregroundStyle(Theme.slate)
+                                        .lineLimit(1).truncationMode(.middle)
+                                    Spacer()
+                                    if let idx {
+                                        GlassChip("Cam \(idx + 1)", tone: .violet)
+                                    }
+                                    Text(Timecode.short(clip.duration))
+                                        .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 2).fill(idx != nil ? Theme.accentTint : Theme.surface2))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 170)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("2. Shared audio file").font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+                HStack(spacing: 10) {
+                    Text(master?.lastPathComponent ?? "No audio file chosen")
+                        .font(Theme.Fonts.mono(12.5))
+                        .foregroundStyle(master == nil ? Theme.muted : Theme.slate)
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    EditorButton(title: master == nil ? "Choose audio…" : "Change…") { pickAudio() }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface2))
+                .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.line))
+            }
+
+            HStack {
+                Text("3. Cut pacing").font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+                Spacer()
+                EditorSegments(options: MulticamPacing.allCases.map { ($0, $0.rawValue) }, selection: $pacing)
+            }
+            Toggle("Double cut speed after the drop", isOn: $doubleOnDrop)
+                .font(Theme.Fonts.body(12.5))
+            Text("Tip: once in Editor, press keys 1–4 while playing to live-switch angles at the playhead.")
+                .font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.muted)
+
+            if running {
+                GlassBar(fraction: progress, tone: .violet)
+            }
+            if let error {
+                ErrorFix(error)
+            }
+
+            HStack {
+                Spacer()
+                EditorButton(title: "Cancel", disabled: running) { dismiss() }.keyboardShortcut(.cancelAction)
+                EditorButton(title: running ? "Syncing…" : "Sync & Beat-Cut → Editor",
+                             systemImage: "waveform.path.ecg", primary: true,
+                             disabled: running || picked.count < 2 || master == nil) {
+                    runSync()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .background(Theme.surface)
+        .onAppear {
+            if picked.isEmpty {
+                picked = Array(queue.clips.prefix(min(4, queue.clips.count)).map(\.url))
+            }
+            if master == nil, let path = queue.selected?.analysis?.masterPath ?? queue.clips.compactMap({ $0.analysis?.masterPath }).first {
+                master = URL(fileURLWithPath: path)
+            }
+        }
+    }
+
+    private func toggle(_ url: URL) {
+        if let i = picked.firstIndex(of: url) {
+            picked.remove(at: i)
+        } else if picked.count < 4 {
+            picked.append(url)
+        }
+    }
+
+    private func pickAudio() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio]
+        panel.directoryURL = URL(fileURLWithPath: UserDefaults.standard.string(forKey: Prefs.mastersFolder) ?? Prefs.defaultMastersFolder)
+        if panel.runModal() == .OK { master = panel.url }
+    }
+
+    private func runSync() {
+        guard let master, picked.count >= 2 else { return }
+        running = true
+        progress = 0
+        error = nil
+        let videos = picked
+        let pacing = pacing
+        let doubleOnDrop = doubleOnDrop
+        Task {
+            do {
+                let res = try await MulticamSync.align(videos: videos, master: master) { p in
+                    Task { @MainActor in progress = p }
+                }
+                let built = MulticamSync.buildBeatCutProject(
+                    angles: res.angles, master: master, masterDuration: res.masterDuration,
+                    grid: res.grid, pacing: pacing, doubleOnDrop: doubleOnDrop
+                )
+                running = false
+                onComplete(built, res.angles)
+                dismiss()
+            } catch {
+                running = false
+                self.error = error.localizedDescription
+            }
+        }
     }
 }

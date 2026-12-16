@@ -71,6 +71,7 @@ targets:
       - Syncopate/Model/Preset.swift
       - Syncopate/Model/Exporter.swift
       - Syncopate/Model/SmartReframe.swift
+      - Syncopate/Model/MulticamSync.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.syncopate.app.tests

@@ -218,6 +218,10 @@ final class AppRouter {
         case (_, "d", .command):
             if !isRepeat { editor.duplicateSelected() }
             return true
+        case (_, "1", []), (_, "2", []), (_, "3", []), (_, "4", []):
+            guard !editor.multicamAngles.isEmpty, let n = Int(chars) else { return false }
+            if !isRepeat { editor.switchMulticamAngle(n - 1) }
+            return true
         default:
             return false
         }
