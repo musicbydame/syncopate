@@ -98,7 +98,7 @@ struct TimelineView: View {
                     .overlay(alignment: .topLeading) {
                         if duration > 0 {
                             TimelineCursor(time: { min(playback.time, duration) }, scale: width / duration)
-                                .frame(height: totalH, alignment: .top)
+                                .frame(height: max(0, totalH - 22), alignment: .top)
                                 .padding(.top, 22)
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
@@ -314,8 +314,7 @@ private struct CaptionBlock: View {
         .popover(isPresented: Binding(get: { editing == line.id }, set: { if !$0 { editing = nil } }), arrowEdge: .top) {
             TextField("Caption", text: $draft)
                 .editorInput().frame(width: 260).padding(10)
-                .onAppear { draft = line.text; playback.typing = true }
-                .onDisappear { playback.typing = false }
+                .onAppear { draft = line.text }
                 .onSubmit { editing = nil }
                 .onChange(of: draft) { _, v in
                     if v.split(whereSeparator: \.isWhitespace).joined(separator: " ") != line.text { save(line.retexted(v)) }
@@ -323,7 +322,10 @@ private struct CaptionBlock: View {
         }
         .contextMenu {
             Button("Edit Text") { editing = line.id }
-            Button("Delete Caption", role: .destructive) { queue.updateEdit(clip.id) { $0.captions.removeAll { $0.id == line.id } } }
+            Button("Delete Caption", role: .destructive) {
+                queue.updateEdit(clip.id) { $0.captions.removeAll { $0.id == line.id } }
+                if queue.selectedCaption == line.id { queue.selectCaption(nil) }
+            }
         }
         .help(line.text)
         .accessibilityElement(children: .ignore)
@@ -343,6 +345,7 @@ private struct CaptionBlock: View {
     private func drag(_ part: Part) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named("timelineContent"))
             .onChanged { v in
+                if origin == nil { AppRouter.clearTextFocus() }
                 let base = origin ?? line
                 if origin == nil { origin = base }
                 let dt = Double(v.translation.width / max(width, 1)) * duration
@@ -384,19 +387,21 @@ private struct SyncFXBlock: View {
     var fxRowH: CGFloat
     var fxCount: Int
     var fxY: (Int) -> CGFloat
-    @State private var origin: FXClip?
+    @State private var ghost: FXClip?
 
     private enum Part { case left, body, right }
 
     var body: some View {
-        let w = max(20, x(item.end) - x(item.start))
-        let live = playback.time >= item.start && playback.time < item.end
+        let f = ghost ?? item
+        let w = max(20, x(f.end) - x(f.start))
+        let live = playback.time >= f.start && playback.time < f.end
         let selected = queue.selectedFX == item.id
+        let clampedTrack = min(max(0, f.track), max(0, fxCount - 1))
         HStack(spacing: 0) {
             edge(.left)
             HStack(spacing: 4) {
                 Image(systemName: "sparkles").font(.system(size: 9))
-                Text(item.fx.title).font(Theme.Fonts.medium(10.5)).lineLimit(1)
+                Text(f.fx.title).font(Theme.Fonts.medium(10.5)).lineLimit(1)
             }
             .foregroundStyle(Theme.slate)
             .padding(.horizontal, 4)
@@ -406,7 +411,7 @@ private struct SyncFXBlock: View {
             .onTapGesture {
                 AppRouter.clearTextFocus()
                 queue.selectFX(item.id)
-                playback.seek(item.start)
+                playback.seek(f.start)
             }
             .onHover { $0 ? NSCursor.openHand.push() : NSCursor.pop() }
             edge(.right)
@@ -415,7 +420,7 @@ private struct SyncFXBlock: View {
         .background(RoundedRectangle(cornerRadius: 2).fill(Theme.amber.opacity(selected ? 0.58 : (live ? 0.45 : 0.28))))
         .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(selected ? Theme.slate : Theme.amber.opacity(live ? 1 : 0.7), lineWidth: selected ? 1.5 : 1))
         .clipShape(RoundedRectangle(cornerRadius: 2))
-        .offset(x: x(item.start), y: fxY(item.track) + 4)
+        .offset(x: x(f.start), y: fxY(clampedTrack) + 4)
         .contextMenu {
             Button("Stretch to Full Clip") {
                 save(item.retimed(start: clip.edit.trimIn, end: clip.trimOut))
@@ -430,11 +435,11 @@ private struct SyncFXBlock: View {
                 if queue.selectedFX == item.id { queue.selectFX(nil) }
             }
         }
-        .help("FX\(item.track + 1) · \(item.fx.title) (\(Timecode.short(item.start))–\(Timecode.short(item.end)))")
+        .help("FX\(clampedTrack + 1) · \(item.fx.title) (\(Timecode.short(f.start))–\(Timecode.short(f.end)))")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.fx.title) effect on FX\(item.track + 1), \(Timecode.short(item.start))–\(Timecode.short(item.end))")
+        .accessibilityLabel("\(item.fx.title) effect on FX\(clampedTrack + 1), \(Timecode.short(f.start))–\(Timecode.short(f.end))")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { queue.selectFX(item.id); playback.seek(item.start) }
+        .accessibilityAction { queue.selectFX(item.id); playback.seek(f.start) }
     }
 
     private func edge(_ part: Part) -> some View {
@@ -447,28 +452,27 @@ private struct SyncFXBlock: View {
     private func drag(_ part: Part) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named("timelineContent"))
             .onChanged { v in
+                if ghost == nil { AppRouter.clearTextFocus() }
                 if queue.selectedFX != item.id { queue.selectFX(item.id) }
-                let base = origin ?? item
-                if origin == nil { origin = base }
                 let dt = Double(v.translation.width / max(width, 1)) * duration
                 var moved: FXClip
                 switch part {
                 case .body:
-                    let shift = min(max(dt, -base.start), duration - base.end)
-                    moved = base.retimed(start: base.start + shift, end: base.end + shift)
+                    let shift = min(max(dt, -item.start), duration - item.end)
+                    moved = item.retimed(start: item.start + shift, end: item.end + shift)
                     let dTrack = -Int((v.translation.height / fxRowH).rounded())
-                    moved.track = max(0, min(fxCount, base.track + dTrack))
+                    moved.track = max(0, min(max(0, fxCount - 1), item.track + dTrack))
                 case .left:
-                    moved = base.retimed(start: min(max(0, base.start + dt), base.end - 0.15), end: base.end)
+                    moved = item.retimed(start: min(max(0, item.start + dt), item.end - 0.15), end: item.end)
                 case .right:
-                    moved = base.retimed(start: base.start, end: min(max(base.start + 0.15, base.end + dt), duration))
+                    moved = item.retimed(start: item.start, end: min(max(item.start + 0.15, item.end + dt), duration))
                 }
-                save(moved, persist: false)
+                ghost = moved
                 playback.seek(part == .right ? moved.end - 0.01 : moved.start)
             }
             .onEnded { _ in
-                origin = nil
-                queue.updateFXClip(item.id, in: clip.id, persist: true) { _ in }
+                if let g = ghost { save(g, persist: true) }
+                ghost = nil
             }
     }
 

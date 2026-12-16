@@ -55,7 +55,7 @@ struct StageView: View {
             Spacer()
             Button { playback.seek(0) } label: { Image(systemName: "backward.end.fill") }
                 .iconLabel("Back to in-point")
-            Button { playback.toggle() } label: {
+            Button { AppRouter.clearTextFocus(); playback.toggle() } label: {
                 Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 19))
                     .frame(width: 22)

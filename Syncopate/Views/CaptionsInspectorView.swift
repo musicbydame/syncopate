@@ -31,11 +31,8 @@ struct CaptionsInspectorView: View {
             styleGroup
             layoutGroup
         }
-        .onChange(of: focused) { _, _ in playback.typing = focused != nil || lyricsFocused }
-        .onChange(of: lyricsFocused) { _, _ in playback.typing = focused != nil || lyricsFocused }
         .onChange(of: clip.id) { _, _ in job?.cancel(); job = nil; error = nil; lyricsInput = "" }
         .onChange(of: lyricsKey, initial: true) { _, k in lyrics = (UserDefaults.standard.dictionary(forKey: Prefs.lyrics) as? [String: String])?[k] }
-        .onDisappear { playback.typing = false }
     }
 
     // MARK: Source + transcribe
@@ -300,6 +297,7 @@ struct CaptionsInspectorView: View {
 
     private func remove(_ line: CaptionLine) {
         queue.updateEdit(clip.id) { $0.captions.removeAll { $0.id == line.id } }
+        if queue.selectedCaption == line.id { queue.selectCaption(nil) }
     }
 
     private func addLine() {

@@ -175,7 +175,7 @@ enum Captions {
     static func active(in lines: [CaptionLine], style: CaptionStyle, at time: Double) -> (line: CaptionLine, exit: Double)? {
         guard let i = lines.lastIndex(where: { !$0.words.isEmpty && $0.start <= time }) else { return nil }
         let line = lines[i]
-        let nextLine = i + 1 < lines.count ? lines[i + 1].start : .infinity
+        let nextLine = lines[(i + 1)...].first(where: { !$0.words.isEmpty })?.start ?? .infinity
         if style.singleWord {
             guard let wi = line.words.lastIndex(where: { $0.start <= time }) else { return nil }
             let word = line.words[wi]

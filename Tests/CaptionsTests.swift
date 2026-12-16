@@ -187,4 +187,9 @@ private func w(_ t: String, _ s: Double, _ e: Double) -> CaptionWord { CaptionWo
     let multiFade = Captions.active(in: lines, style: .rise, at: 2.04)
     #expect(multiFade != nil && multiFade!.exit > 0 && multiFade!.exit < 1)
     #expect(Captions.active(in: lines, style: .rise, at: 2.10) == nil)
+
+    // Empty following lines must not hide the active line.
+    let withEmpty = [lines[0], CaptionLine(words: []), lines[1]]
+    #expect(Captions.active(in: withEmpty, style: .punch, at: 1.45)?.exit == 1)
+    #expect(Captions.active(in: withEmpty, style: .rise, at: 1.95)?.exit == 1)
 }

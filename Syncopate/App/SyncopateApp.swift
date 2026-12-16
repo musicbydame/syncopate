@@ -13,6 +13,16 @@ final class AppRouter {
         return fr is NSTextView || fr is NSText
     }
 
+    /// True only when the main Syncopate window is active without sheets/modals and focus is not in text editing.
+    static var canRouteTimelineCommand: Bool {
+        guard NSApp.modalWindow == nil,
+              let window = NSApp.keyWindow,
+              window.title == "Syncopate",
+              window.attachedSheet == nil,
+              !isEditingText(in: window) else { return false }
+        return true
+    }
+
     static func clearTextFocus(in window: NSWindow? = NSApp.keyWindow) {
         guard let window, isEditingText(in: window) else { return }
         window.makeFirstResponder(nil)
@@ -40,8 +50,6 @@ final class AppRouter {
         if Self.isEditingText(in: window) {
             if keyCode == 53 && mods.isEmpty {
                 window.makeFirstResponder(nil)
-                playback.typing = false
-                editor.typing = false
                 return nil
             }
             return event
@@ -67,8 +75,8 @@ final class AppRouter {
 
     private func handleSyncKey(keyCode: UInt16, chars: String, mods: NSEvent.ModifierFlags, isRepeat: Bool,
                                queue: DropQueue, playback: Playback, allowTimelineDelete: Bool) -> Bool {
-        if mods == .command, chars == "o", !isRepeat {
-            queue.pickFiles()
+        if mods == .command, chars == "o" {
+            if !isRepeat { queue.pickFiles() }
             return true
         }
         guard queue.selected != nil else { return false }
@@ -308,57 +316,57 @@ struct SyncopateApp: App {
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("Undo") {
-                    if AppRouter.isEditingText() {
-                        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
-                    } else if router.mode == .editor {
+                    if AppRouter.canRouteTimelineCommand && router.mode == .editor {
                         editor.undo()
+                    } else {
+                        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
                     }
                 }.keyboardShortcut("z")
                 Button("Redo") {
-                    if AppRouter.isEditingText() {
-                        NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
-                    } else if router.mode == .editor {
+                    if AppRouter.canRouteTimelineCommand && router.mode == .editor {
                         editor.redo()
+                    } else {
+                        NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
                     }
                 }.keyboardShortcut("z", modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .pasteboard) {
                 Button("Cut") {
-                    if AppRouter.isEditingText() {
-                        NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
-                    } else if router.mode == .editor {
+                    if AppRouter.canRouteTimelineCommand && router.mode == .editor {
                         editor.cutSelected()
+                    } else {
+                        NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
                     }
                 }.keyboardShortcut("x")
                 Button("Copy") {
-                    if AppRouter.isEditingText() {
-                        NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
-                    } else if router.mode == .editor {
+                    if AppRouter.canRouteTimelineCommand && router.mode == .editor {
                         editor.copySelected()
+                    } else {
+                        NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
                     }
                 }.keyboardShortcut("c")
                 Button("Paste") {
-                    if AppRouter.isEditingText() {
-                        NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
-                    } else if router.mode == .editor {
+                    if AppRouter.canRouteTimelineCommand && router.mode == .editor {
                         editor.paste()
+                    } else {
+                        NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
                     }
                 }.keyboardShortcut("v")
                 Button("Delete") {
-                    if AppRouter.isEditingText() {
-                        NSApp.sendAction(#selector(NSText.delete(_:)), to: nil, from: nil)
-                    } else if router.mode == .editor {
+                    if AppRouter.canRouteTimelineCommand && router.mode == .editor {
                         editor.deleteSelected()
-                    } else if router.mode == .sync {
+                    } else if AppRouter.canRouteTimelineCommand && router.mode == .sync {
                         queue.deleteSelectedTimelineItem()
+                    } else {
+                        NSApp.sendAction(#selector(NSText.delete(_:)), to: nil, from: nil)
                     }
                 }
                 Divider()
                 Button("Select All") {
-                    if AppRouter.isEditingText() {
-                        NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil)
-                    } else if router.mode == .editor {
+                    if AppRouter.canRouteTimelineCommand && router.mode == .editor {
                         editor.selectAll()
+                    } else {
+                        NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil)
                     }
                 }.keyboardShortcut("a")
             }

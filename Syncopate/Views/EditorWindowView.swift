@@ -135,7 +135,7 @@ private struct EditorStage: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: 14) {
-                Button { editor.toggle() } label: { Image(systemName: editor.isPlaying ? "pause.fill" : "play.fill") }
+                Button { AppRouter.clearTextFocus(); editor.toggle() } label: { Image(systemName: editor.isPlaying ? "pause.fill" : "play.fill") }
                     .accessibilityLabel(editor.isPlaying ? "Pause" : "Play")
                     .help("Play / Pause (Space)")
                 Button { editor.splitAtPlayhead() } label: { Image(systemName: "scissors") }
@@ -408,8 +408,6 @@ private struct EditorCaptionsPanel: View {
             }
             .padding(16)
         }
-        .onChange(of: focused) { _, f in editor.typing = f != nil }
-        .onDisappear { editor.typing = false }
     }
 }
 
@@ -767,6 +765,7 @@ private struct EditorTimeline: View {
     private func marqueeGesture(zoom: CGFloat, fxTotalH: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { v in
+                if marqueeStart == nil { AppRouter.clearTextFocus() }
                 // Gesture coordinates are local to the tracks box (starts at y = rulerH + capH + fxTotalH).
                 let topY = rulerH + capH + fxTotalH
                 let start = CGPoint(x: v.startLocation.x, y: v.startLocation.y + topY)
@@ -903,8 +902,7 @@ private struct EditorFXChip: View {
         let f = ghost ?? item
         let live = editor.time >= f.start && editor.time < f.end
         let selected = editor.selectedFX == item.id
-        let maxTrack = max(editor.project.fxTrackCount - 1, f.track)
-        let shownY = fxY(min(f.track, maxTrack)) + 4
+        let shownY = fxY(min(f.track, max(0, editor.project.fxTrackCount - 1))) + 4
         HStack(spacing: 0) {
             edge(.left)
             HStack(spacing: 4) {
@@ -951,6 +949,7 @@ private struct EditorFXChip: View {
     private func drag(_ part: Part) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named("editorTimeline"))
             .onChanged { v in
+                if ghost == nil { AppRouter.clearTextFocus() }
                 if editor.selectedFX != item.id { editor.selectFX(item.id) }
                 let dt = Double(v.translation.width / zoom)
                 switch part {
@@ -958,7 +957,7 @@ private struct EditorFXChip: View {
                     let s = max(0, item.start + dt)
                     var moved = item.retimed(start: s, end: s + item.duration)
                     let dTrack = -Int((v.translation.height / fxH).rounded())
-                    moved.track = max(0, min(editor.project.fxTrackCount, item.track + dTrack))
+                    moved.track = max(0, min(max(0, editor.project.fxTrackCount - 1), item.track + dTrack))
                     ghost = moved
                 case .left:
                     let s = min(max(0, item.start + dt), item.end - 0.15)
@@ -1137,6 +1136,7 @@ private struct ClipBlock: View {
     private func drag(_ part: Part) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named("editorTimeline"))
             .onChanged { v in
+                if ghost == nil { AppRouter.clearTextFocus() }
                 if !editor.selection.contains(clip.id) { editor.select(clip.id) }
                 // Multi-clip group drag on body: move all selected clips together.
                 if part == .body, editor.selection.count > 1 {

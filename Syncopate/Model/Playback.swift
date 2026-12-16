@@ -21,8 +21,6 @@ final class Playback {
     private(set) var hud: String?
     /// 0…1 while an export runs.
     private(set) var exportProgress: Double?
-    /// True while a caption line is being typed, so bare-key shortcuts (Space, L, B…) stay out of the way.
-    var typing = false
 
     @ObservationIgnored private var composition: AVComposition?
     @ObservationIgnored private var compositionKey: String?
@@ -173,6 +171,7 @@ final class Playback {
         item.audioMix = mix(end: end, switchAt: switchAt)
         item.videoComposition = fxVideo
         item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600)
+        item.reversePlaybackEndTime = CMTime(seconds: trimIn, preferredTimescale: 600)
         return item
     }
 
@@ -183,6 +182,7 @@ final class Playback {
         if looping {
             guard let template = makeItem(end: loopEnd) else { return }
             template.forwardPlaybackEndTime = .invalid  // the looper's timeRange owns the loop bounds
+            template.reversePlaybackEndTime = .invalid
             looper = AVPlayerLooper(player: player, templateItem: template,
                                     timeRange: CMTimeRange(start: CMTime(seconds: trimIn, preferredTimescale: 600),
                                                            end: CMTime(seconds: loopEnd, preferredTimescale: 600)))
@@ -251,6 +251,7 @@ final class Playback {
         guard let item = player.currentItem else { return }
         item.audioMix = mix(end: trimOut, switchAt: time + 0.03)
         item.forwardPlaybackEndTime = CMTime(seconds: trimOut, preferredTimescale: 600)
+        item.reversePlaybackEndTime = CMTime(seconds: trimIn, preferredTimescale: 600)
         if time < trimIn || time > trimOut { seek(trimIn) }
     }
 

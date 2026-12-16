@@ -23,8 +23,6 @@ final class ProjectEditor {
     private(set) var captionStatus: (label: String, progress: Double)?
     var captionInput = Project.CaptionInput.mix
     var captionError: (any Error)?
-    /// True while a caption is being typed, so bare-key shortcuts (Space, Delete…) stay out of the way.
-    var typing = false
     /// Copied clips for ⌘C / ⌘V, preserving relative start offsets and tracks.
     private(set) var clipboard: [TrackClip] = []
 
@@ -996,7 +994,7 @@ final class ProjectEditor {
         if p.fx.isEmpty && p.fxClips.isEmpty {
             var instructions: [AVVideoCompositionInstruction] = []
             for (a, b) in zip(cuts, cuts.dropFirst()) where b > a {
-                let aSec = a.seconds, bSec = b.seconds, mid = (aSec + bSec) / 2
+                let mid = (a + b).seconds / 2
                 let ins = AVMutableVideoCompositionInstruction()
                 ins.timeRange = CMTimeRange(start: a, end: b)
                 ins.layerInstructions = order.map { track, t in
@@ -1004,24 +1002,31 @@ final class ProjectEditor {
                     if let f = frames.first(where: { $0.clip.track == track && $0.clip.start <= mid && mid < $0.clip.end }) {
                         layer.setTransform(f.transform, at: a)
                         let c = f.clip
-                        // Clamp every opacity ramp strictly inside [a, b] so overlapping tracks never invalidate the composition.
+                        // Clamp every opacity ramp strictly in CMTime inside [a, b] with positive duration and no overlap.
                         let inDur = c.fadeIn > 0.01 ? min(c.fadeIn, c.length / 2) : 0
                         let outDur = c.fadeOut > 0.01 ? min(c.fadeOut, c.length / 2) : 0
-                        let inStart = c.start, inEnd = c.start + inDur
-                        let outStart = c.end - outDur, outEnd = c.end
-                        if inDur > 0 && aSec < inEnd && bSec > inStart {
-                            let s = max(aSec, inStart), e = min(bSec, inEnd)
-                            let op0 = Float(max(0, min(1, (s - inStart) / inDur)))
-                            let op1 = Float(max(0, min(1, (e - inStart) / inDur)))
-                            layer.setOpacityRamp(fromStartOpacity: op0, toEndOpacity: op1,
-                                                 timeRange: CMTimeRange(start: sec(s), end: sec(e)))
+                        var inEndTime = a
+                        if inDur > 0 {
+                            let t0 = CMTimeMaximum(a, sec(c.start))
+                            let t1 = CMTimeMinimum(b, sec(c.start + inDur))
+                            if t1 > t0 {
+                                let op0 = Float(max(0, min(1, (t0.seconds - c.start) / inDur)))
+                                let op1 = Float(max(0, min(1, (t1.seconds - c.start) / inDur)))
+                                layer.setOpacityRamp(fromStartOpacity: op0, toEndOpacity: op1,
+                                                     timeRange: CMTimeRange(start: t0, end: t1))
+                                inEndTime = t1
+                            }
                         }
-                        if outDur > 0 && aSec < outEnd && bSec > outStart {
-                            let s = max(aSec, outStart), e = min(bSec, outEnd)
-                            let op0 = Float(max(0, min(1, (outEnd - s) / outDur)))
-                            let op1 = Float(max(0, min(1, (outEnd - e) / outDur)))
-                            layer.setOpacityRamp(fromStartOpacity: op0, toEndOpacity: op1,
-                                                 timeRange: CMTimeRange(start: sec(s), end: sec(e)))
+                        if outDur > 0 {
+                            let outStart = c.end - outDur
+                            let t0 = CMTimeMaximum(CMTimeMaximum(a, inEndTime), sec(outStart))
+                            let t1 = CMTimeMinimum(b, sec(c.end))
+                            if t1 > t0 {
+                                let op0 = Float(max(0, min(1, (c.end - t0.seconds) / outDur)))
+                                let op1 = Float(max(0, min(1, (c.end - t1.seconds) / outDur)))
+                                layer.setOpacityRamp(fromStartOpacity: op0, toEndOpacity: op1,
+                                                     timeRange: CMTimeRange(start: t0, end: t1))
+                            }
                         }
                     } else {
                         layer.setOpacity(0, at: a)
