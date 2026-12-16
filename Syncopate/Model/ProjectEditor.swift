@@ -1123,8 +1123,9 @@ final class ProjectEditor {
         let stamp = Date().formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)",
                                                timeZone: .current, calendar: .current))
         let out = Exporter.freeURL(in: folder, base: "\(namePrefix) \(stamp)", ext: settings.fileExtension)
-        let size = settings.size(landscape: project.landscape)
-        let b = try await Self.build(project, size: size, fps: settings.fps)
+        let effSettings = settings.withResolvedFPS(source: 30)
+        let size = effSettings.size(landscape: project.landscape)
+        let b = try await Self.build(project, size: size, fps: effSettings.resolvedFPS())
         guard b.composition.duration > .zero else {
             throw NSError(domain: "Syncopate", code: 2, userInfo: [NSLocalizedDescriptionKey: "No playable online clips on the timeline. Relink offline media before exporting."])
         }

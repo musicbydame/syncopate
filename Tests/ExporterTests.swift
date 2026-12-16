@@ -43,3 +43,15 @@ import Testing
     let kept = try Data(contentsOf: existing)
     #expect(String(decoding: kept, as: UTF8.self) == "good-export")
 }
+
+@Test func platformPresetsConfigureAspectAndMatchSourceFPS() {
+    var s = ExportSettings()
+    s.apply(.feed4x5)
+    #expect(s.size(landscape: false) == CGSize(width: 1080, height: 1350))
+    #expect(s.resolvedFPS(source: 23.976) == 24)
+    #expect(s.resolvedFPS(source: 59.94) == 60)
+
+    s.apply(.shorts)
+    #expect(s.size(landscape: false) == CGSize(width: 1080, height: 1920))
+    #expect(s.resolvedFPS(source: 24) == 60)
+}

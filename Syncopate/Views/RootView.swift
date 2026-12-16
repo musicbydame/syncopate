@@ -217,9 +217,11 @@ private struct TopBar: View {
                         .contentTransition(.numericText())
                         .transition(.opacity)
                 }
+                let readyCount = queue.clips.filter { $0.duration != nil && ($0.status == .ready || $0.status == .synced || $0.status == .exported) }.count
                 ExportButton(progress: playback.exportProgress, disabled: queue.selected?.duration == nil,
                              duration: queue.selected.map { $0.trimOut - $0.edit.trimIn } ?? 0,
                              hookVariants: queue.selected?.edit.hookVariants ?? [],
+                             batchCount: readyCount,
                              run: { settings in
                     guard let id = queue.selected?.id else { throw CocoaError(.fileReadUnknown) }
                     let url = try await playback.export(settings)
@@ -230,6 +232,10 @@ private struct TopBar: View {
                     let urls = try await playback.exportVariants(settings, hooks: hooks)
                     queue.setStatus(id, .exported)
                     return urls
+                }, runBatch: { settings in
+                    let results = try await playback.exportBatch(settings, clips: queue.clips)
+                    for (id, _) in results { queue.setStatus(id, .exported) }
+                    return results.map(\.1)
                 })
             } else if mode == .editor {
                 Rectangle().fill(Theme.line2).frame(width: 1, height: 20)

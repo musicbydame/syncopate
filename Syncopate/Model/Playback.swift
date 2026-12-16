@@ -299,16 +299,47 @@ final class Playback {
         return urls
     }
 
+    /// Batch-exports all ready/synced clips from the Drop Queue using their saved trims, sync offsets, captions, hooks, and FX.
+    func exportBatch(_ settings: ExportSettings, clips: [Clip]) async throws -> [(Clip.ID, URL)] {
+        guard exportProgress == nil else { throw ExportFailure.busy }
+        let ready = clips.filter { $0.duration != nil && ($0.status == .ready || $0.status == .synced || $0.status == .exported) }
+        guard !ready.isEmpty else { return [] }
+        player.pause()
+        exportProgress = 0
+        defer { exportProgress = nil }
+        var exported: [(Clip.ID, URL)] = []
+        let total = Double(ready.count)
+        for (i, item) in ready.enumerated() {
+            let (comp, trks) = try await Self.buildComposition(item)
+            if item.isLinked && trks.master == nil { continue }
+            let url = try await renderClip(item, composition: comp, tracks: trks, settings: settings,
+                                           hookOverride: nil, nameSuffix: nil) { [weak self] p in
+                let overall = (Double(i) + p) / total
+                Task { @MainActor in self?.exportProgress = overall }
+            }
+            exported.append((item.id, url))
+        }
+        return exported
+    }
+
     private func renderExport(_ settings: ExportSettings, hookOverride: String?, nameSuffix: String?,
                               manageProgress: Bool = true,
                               onProgress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard let clip, let built = composition, compositionKey == requestedKey else { throw ExportFailure.loading }
         guard !clip.isLinked || tracks.master != nil else { throw ExportFailure.missingMusic }
-        // Never mutated after build, so handing it to AVFoundation's export queues is safe.
-        nonisolated(unsafe) let composition = built
         player.pause()
         if manageProgress { exportProgress = 0 }
         defer { if manageProgress { exportProgress = nil } }
+        return try await renderClip(clip, composition: built, tracks: tracks, settings: settings,
+                                    hookOverride: hookOverride, nameSuffix: nameSuffix, onProgress: onProgress)
+    }
+
+    private func renderClip(_ clip: Clip, composition built: AVComposition,
+                            tracks: (master: CMPersistentTrackID?, hpf: CMPersistentTrackID?, camera: CMPersistentTrackID?),
+                            settings rawSettings: ExportSettings, hookOverride: String?, nameSuffix: String?,
+                            onProgress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        nonisolated(unsafe) let composition = built
+        let settings = rawSettings.withResolvedFPS(source: clip.fps)
         let folder = URL(fileURLWithPath: Prefs.home + "/Movies/Syncopate Exports", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let baseName = nameSuffix.map { "\(clip.name) reel - \($0)" } ?? "\(clip.name) reel"
@@ -317,9 +348,9 @@ final class Playback {
         let size = settings.size(landscape: false)
         let edit = clip.edit
         let hookText = (hookOverride ?? edit.hookTitle).trimmingCharacters(in: .whitespacesAndNewlines)
-        // Snapshot the mix and trims before the first suspension. The selected clip may change mid-export.
-        let trimIn = self.trimIn, trimOut = self.trimOut
-        let audio = mix(end: trimOut, switchAt: nil, exporting: true)
+        let trimIn = edit.trimIn
+        let trimOut = clip.trimOut
+        let audio = Self.exportAudioMix(for: clip, composition: composition, tracks: tracks, trimIn: trimIn, trimOut: trimOut)
         let timing = Self.fxTiming(clip)
         let video = try await AVMutableVideoComposition.videoComposition(with: composition) { request in
             let e = request.sourceImage.extent
@@ -329,12 +360,12 @@ final class Playback {
                 .transformed(by: CGAffineTransform(scaleX: s, y: s))
                 .transformed(by: CGAffineTransform(translationX: (size.width - e.width * s) / 2, y: (size.height - e.height * s) / 2))
                 .cropped(to: CGRect(origin: .zero, size: size))
-            let t = request.compositionTime.seconds  // composition time == clip time
+            let t = request.compositionTime.seconds
             let fill = FX.render(cropped, t: t, clips: edit.fxClips, legacyFX: edit.fx, timing: timing)
             request.finish(with: fill, context: nil)
         }
         video.renderSize = size
-        video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(settings.fps))
+        video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(settings.resolvedFPS(source: clip.fps)))
         var overlay: (@MainActor @Sendable (Double) -> CGImage?)?
         if !edit.captions.isEmpty || !hookText.isEmpty {
             overlay = { @MainActor @Sendable t in
@@ -361,6 +392,36 @@ final class Playback {
                                                          end: CMTime(seconds: trimOut, preferredTimescale: 600)),
                                   settings: settings, to: out, overlay: overlay, progress: onProgress)
         return out
+    }
+
+    private static func exportAudioMix(for clip: Clip, composition: AVComposition,
+                                       tracks: (master: CMPersistentTrackID?, hpf: CMPersistentTrackID?, camera: CMPersistentTrackID?),
+                                       trimIn: Double, trimOut: Double) -> AVAudioMix {
+        let cameraOnly = tracks.master == nil
+        let gainDB: Double = {
+            guard let a = clip.analysis, let lufs = a.lufs, let target = Double(clip.edit.loudness) else { return 0 }
+            var g = target - lufs
+            if let tp = a.truePeak { g = min(g, clip.edit.truePeak - tp) }
+            return min(0, g)
+        }()
+        let gain = Float(min(1, pow(10, gainDB / 20)))
+        var targets: [CMPersistentTrackID: Float] = [:]
+        if let id = tracks.master { targets[id] = cameraOnly ? 0 : gain }
+        if let id = tracks.hpf { targets[id] = cameraOnly ? 0 : Float(clip.edit.blend) }
+        if let id = tracks.camera { targets[id] = cameraOnly ? 1 : 0 }
+
+        let fade = CMTime(value: 1, timescale: 100)
+        let m = AVMutableAudioMix()
+        m.inputParameters = composition.tracks(withMediaType: .audio).map { track in
+            let v = targets[track.trackID] ?? 0
+            let p = AVMutableAudioMixInputParameters(track: track)
+            p.setVolumeRamp(fromStartVolume: 0, toEndVolume: v,
+                            timeRange: CMTimeRange(start: CMTime(seconds: trimIn, preferredTimescale: 48000), duration: fade))
+            p.setVolumeRamp(fromStartVolume: v, toEndVolume: 0,
+                            timeRange: CMTimeRange(start: CMTime(seconds: max(trimIn + 0.01, trimOut - 0.01), preferredTimescale: 48000), duration: fade))
+            return p
+        }
+        return m
     }
 
     // MARK: Transport

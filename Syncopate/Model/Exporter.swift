@@ -5,19 +5,58 @@ import os
 
 /// Render settings shared by both windows' Export. Stored in UserDefaults so the last choice sticks.
 struct ExportSettings: Codable, Hashable, Sendable {
+    enum Platform: String, Codable, CaseIterable, Sendable {
+        case reels = "IG Reels", tiktok = "TikTok", shorts = "YT Shorts", feed4x5 = "4:5 Feed", custom = "Custom"
+    }
     enum Codec: String, Codable, CaseIterable, Sendable {
         case h264 = "H.264", hevc = "HEVC", prores = "ProRes 422"
     }
     enum Quality: String, Codable, CaseIterable, Sendable { case social = "Social", high = "High", max = "Max" }
 
+    var platform = Platform.reels
     /// Short side in pixels: 720, 1080, 1440 or 2160.
     var resolution = 1080
-    var fps = 30
+    /// 0 = Match source frame rate; otherwise 24, 25, 30, 50, or 60.
+    var fps = 0
     var codec = Codec.h264
     var quality = Quality.high
 
     static let resolutions = [(720, "720p"), (1080, "1080p"), (1440, "1440p"), (2160, "4K")]
-    static let rates = [24, 25, 30, 50, 60]
+    static let rates = [0, 24, 25, 30, 50, 60]
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        platform = (try? c.decodeIfPresent(Platform.self, forKey: .platform)) ?? .reels
+        resolution = (try? c.decodeIfPresent(Int.self, forKey: .resolution)) ?? 1080
+        fps = (try? c.decodeIfPresent(Int.self, forKey: .fps)) ?? 30
+        codec = (try? c.decodeIfPresent(Codec.self, forKey: .codec)) ?? .h264
+        quality = (try? c.decodeIfPresent(Quality.self, forKey: .quality)) ?? .high
+    }
+
+    mutating func apply(_ p: Platform) {
+        platform = p
+        switch p {
+        case .reels: resolution = 1080; fps = 0; codec = .h264; quality = .high
+        case .tiktok: resolution = 1080; fps = 0; codec = .h264; quality = .high
+        case .shorts: resolution = 1080; fps = 60; codec = .h264; quality = .high
+        case .feed4x5: resolution = 1080; fps = 0; codec = .h264; quality = .high
+        case .custom: break
+        }
+    }
+
+    func resolvedFPS(source: Double? = nil) -> Int {
+        if fps > 0 { return fps }
+        guard let source, source.isFinite, source > 1 else { return 30 }
+        return min(60, max(24, Int(source.rounded())))
+    }
+
+    func withResolvedFPS(source: Double?) -> ExportSettings {
+        var copy = self
+        copy.fps = resolvedFPS(source: source)
+        return copy
+    }
 
     private static let key = "exportSettings"
     static var saved: ExportSettings {
@@ -26,7 +65,12 @@ struct ExportSettings: Codable, Hashable, Sendable {
     }
 
     func size(landscape: Bool) -> CGSize {
-        let short = Double(resolution), long = (short * 16 / 9).rounded()
+        let short = Double(resolution)
+        if !landscape && platform == .feed4x5 {
+            let h = floor((short * 5 / 4) / 2) * 2
+            return CGSize(width: short, height: h)
+        }
+        let long = floor((short * 16 / 9) / 2) * 2
         return landscape ? CGSize(width: long, height: short) : CGSize(width: short, height: long)
     }
 
@@ -35,7 +79,7 @@ struct ExportSettings: Codable, Hashable, Sendable {
         guard codec != .prores else { return nil }
         let base: Double = switch quality { case .social: 10e6; case .high: 20e6; case .max: 40e6 }
         let pixels = Double(resolution * resolution) / (1080 * 1080)
-        let motion = fps > 30 ? 1.5 : 1
+        let motion = resolvedFPS() > 30 ? 1.5 : 1
         return Int(base * pixels * motion * (codec == .hevc ? 0.65 : 1))
     }
 
@@ -44,7 +88,8 @@ struct ExportSettings: Codable, Hashable, Sendable {
 
     /// Rough output size for the options sheet (ProRes 422 ≈ 147 Mbps at 1080p30).
     func estimatedBytes(duration: Double) -> Double {
-        let video = Double(bitrate ?? Int(147e6 * Double(resolution * resolution) / (1080 * 1080) * Double(fps) / 30))
+        let effFPS = resolvedFPS()
+        let video = Double(bitrate ?? Int(147e6 * Double(resolution * resolution) / (1080 * 1080) * Double(effFPS) / 30))
         return (video + 320_000) * duration / 8
     }
 }
@@ -96,7 +141,8 @@ enum Exporter {
             let out = AVAssetReaderVideoCompositionOutput(videoTracks: videoTracks,
                                                           videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
             out.videoComposition = video
-            var props: [String: Any] = [AVVideoExpectedSourceFrameRateKey: settings.fps, AVVideoMaxKeyFrameIntervalKey: settings.fps * 2]
+            let effFPS = settings.resolvedFPS()
+            var props: [String: Any] = [AVVideoExpectedSourceFrameRateKey: effFPS, AVVideoMaxKeyFrameIntervalKey: effFPS * 2]
             if let bps = settings.bitrate { props[AVVideoAverageBitRateKey] = bps }
             if settings.codec == .h264 { props[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel }
             let codec: AVVideoCodecType = switch settings.codec { case .h264: .h264; case .hevc: .hevc; case .prores: .proRes422 }
@@ -104,7 +150,14 @@ enum Exporter {
                 AVVideoCodecKey: codec,
                 AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
             ]
-            if settings.codec != .prores { out_[AVVideoCompressionPropertiesKey] = props }
+            if settings.codec != .prores {
+                out_[AVVideoCompressionPropertiesKey] = props
+                out_[AVVideoColorPropertiesKey] = [
+                    AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                    AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                    AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+                ]
+            }
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: out_)
             input.expectsMediaDataInRealTime = false
             pumps.append((out, input, overlay != nil))
