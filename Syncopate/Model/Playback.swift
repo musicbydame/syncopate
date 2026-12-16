@@ -111,14 +111,16 @@ final class Playback {
         let video = try? await AVMutableVideoComposition.videoComposition(with: built) { request in
             let e = request.sourceImage.extent
             let scale = max(previewSize.width / max(e.width, 1), previewSize.height / max(e.height, 1))
+            let (fx, clips, timing, reframe) = state.get()
+            let t = request.compositionTime.seconds
+            let cx = reframe.isEmpty ? 0.5 : SmartReframe.centerX(at: t, keyframes: reframe)
+            let tx = SmartReframe.cropTranslationX(scaledWidth: e.width * scale, canvasWidth: previewSize.width, centerX: cx)
             let cropped = request.sourceImage
                 .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
                 .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-                .transformed(by: CGAffineTransform(translationX: (previewSize.width - e.width * scale) / 2,
-                                                   y: (previewSize.height - e.height * scale) / 2))
+                .transformed(by: CGAffineTransform(translationX: tx, y: (previewSize.height - e.height * scale) / 2))
                 .cropped(to: CGRect(origin: .zero, size: previewSize))
-            let (fx, clips, timing) = state.get()
-            request.finish(with: FX.render(cropped, t: request.compositionTime.seconds, clips: clips, legacyFX: fx, timing: timing), context: nil)
+            request.finish(with: FX.render(cropped, t: t, clips: clips, legacyFX: fx, timing: timing), context: nil)
         }
         video?.renderSize = previewSize
         guard loadID == request else { return }
@@ -352,15 +354,18 @@ final class Playback {
         let trimOut = clip.trimOut
         let audio = Self.exportAudioMix(for: clip, composition: composition, tracks: tracks, trimIn: trimIn, trimOut: trimOut)
         let timing = Self.fxTiming(clip)
+        let reframe = edit.smartReframe ? edit.reframeKeyframes : []
         let video = try await AVMutableVideoComposition.videoComposition(with: composition) { request in
             let e = request.sourceImage.extent
             let s = max(size.width / max(e.width, 1), size.height / max(e.height, 1))
+            let t = request.compositionTime.seconds
+            let cx = reframe.isEmpty ? 0.5 : SmartReframe.centerX(at: t, keyframes: reframe)
+            let tx = SmartReframe.cropTranslationX(scaledWidth: e.width * s, canvasWidth: size.width, centerX: cx)
             let cropped = request.sourceImage
                 .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
                 .transformed(by: CGAffineTransform(scaleX: s, y: s))
-                .transformed(by: CGAffineTransform(translationX: (size.width - e.width * s) / 2, y: (size.height - e.height * s) / 2))
+                .transformed(by: CGAffineTransform(translationX: tx, y: (size.height - e.height * s) / 2))
                 .cropped(to: CGRect(origin: .zero, size: size))
-            let t = request.compositionTime.seconds
             let fill = FX.render(cropped, t: t, clips: edit.fxClips, legacyFX: edit.fx, timing: timing)
             request.finish(with: fill, context: nil)
         }
@@ -513,12 +518,13 @@ final class Playback {
                          fromDrop: clip.edit.fxFromDrop, intensity: clip.edit.fxIntensity, speed: clip.edit.fxSpeed)
     }
 
-    /// Pushes the clip's FX to the preview compositor; a paused frame is re-rendered by seeking in place.
+    /// Pushes the clip's FX and Smart Reframe keyframes to the preview compositor; a paused frame is re-rendered by seeking in place.
     private func syncFX() {
         let fx = fxBypass ? [] : clip?.edit.fx ?? []
         let clips = fxBypass ? [] : clip?.edit.fxClips ?? []
         let timing = clip.map(Self.fxTiming) ?? FX.Timing(beats: [], drop: nil, fromDrop: true)
-        guard fxState.set(fx, clips, timing), !isPlaying, composition != nil else { return }
+        let reframe = (clip?.edit.smartReframe == true) ? (clip?.edit.reframeKeyframes ?? []) : []
+        guard fxState.set(fx, clips, timing, reframe), !isPlaying, composition != nil else { return }
         seek(time)
     }
 
@@ -533,20 +539,24 @@ final class Playback {
     }
 }
 
-/// Lock-guarded FX settings shared with the preview compositor's render queue.
+/// Lock-guarded FX + Smart Reframe settings shared with the preview compositor's render queue.
 private final class FXState: @unchecked Sendable {
     private let lock = NSLock()
     private var fx: Set<FX> = []
     private var clips: [FXClip] = []
     private var timing = FX.Timing(beats: [], drop: nil, fromDrop: true)
+    private var reframe: [ReframeKeyframe] = []
 
-    func get() -> (Set<FX>, [FXClip], FX.Timing) { lock.lock(); defer { lock.unlock() }; return (fx, clips, timing) }
+    func get() -> (Set<FX>, [FXClip], FX.Timing, [ReframeKeyframe]) {
+        lock.lock(); defer { lock.unlock() }
+        return (fx, clips, timing, reframe)
+    }
 
     /// Returns whether anything changed.
-    func set(_ fx: Set<FX>, _ clips: [FXClip], _ timing: FX.Timing) -> Bool {
+    func set(_ fx: Set<FX>, _ clips: [FXClip], _ timing: FX.Timing, _ reframe: [ReframeKeyframe]) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard fx != self.fx || clips != self.clips || timing != self.timing else { return false }
-        (self.fx, self.clips, self.timing) = (fx, clips, timing)
+        guard fx != self.fx || clips != self.clips || timing != self.timing || reframe != self.reframe else { return false }
+        (self.fx, self.clips, self.timing, self.reframe) = (fx, clips, timing, reframe)
         return true
     }
 }

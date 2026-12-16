@@ -53,7 +53,7 @@ struct StageView: View {
             }
             .layoutPriority(1)
             Spacer()
-            Button { playback.seek(0) } label: { Image(systemName: "backward.end.fill") }
+            Button { playback.seek(playback.trimIn) } label: { Image(systemName: "backward.end.fill") }
                 .iconLabel("Back to in-point")
             Button { AppRouter.clearTextFocus(); playback.toggle() } label: {
                 Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
@@ -77,6 +77,16 @@ struct StageView: View {
             .accessibilityValue("\(Timecode.smpte(clip == nil ? nil : playback.time, fps: clip?.fps)) of \(Timecode.smpte(clip?.duration, fps: clip?.fps))")
             Spacer()
             HStack(spacing: 8) {
+                if let clip {
+                    if queue.reframing.contains(clip.id) {
+                        ProgressView().controlSize(.small).frame(width: 26, height: 26)
+                            .help("Tracking subject with Vision…")
+                    } else {
+                        toggle("viewfinder.rectangular", "Smart Reframe (Vision subject tracking)", clip.edit.smartReframe) {
+                            queue.toggleSmartReframe(clip.id)
+                        }
+                    }
+                }
                 toggle("repeat", "Loop hook (H)", playback.looping, playback.toggleLoop)
                 toggle("mic", "Camera audio (M)", playback.monitor == .camera, playback.toggleMonitor)
                 toggle("wand.and.stars", "Bypass FX (F)", playback.fxBypass, playback.toggleFX)

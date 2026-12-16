@@ -71,6 +71,9 @@ struct ClipEdit: Codable, Sendable, Hashable {
     /// Opening 0–3 s on-screen hook text (empty = off) and optional Trial Reel A/B hook variants.
     var hookTitle = ""
     var hookVariants: [String] = []
+    /// On-device Vision subject tracking for 16:9 → 9:16 reframing.
+    var smartReframe = false
+    var reframeKeyframes: [ReframeKeyframe] = []
 
     init() {}
 
@@ -87,6 +90,7 @@ struct ClipEdit: Codable, Sendable, Hashable {
         fx = v(.fx, fx); fxClips = v(.fxClips, fxClips); fxFromDrop = v(.fxFromDrop, fxFromDrop)
         fxIntensity = v(.fxIntensity, fxIntensity); fxSpeed = v(.fxSpeed, fxSpeed)
         hookTitle = v(.hookTitle, hookTitle); hookVariants = v(.hookVariants, hookVariants)
+        smartReframe = v(.smartReframe, smartReframe); reframeKeyframes = v(.reframeKeyframes, reframeKeyframes)
     }
 
     /// Same values the Audio tab's Studio / Club segment sets.

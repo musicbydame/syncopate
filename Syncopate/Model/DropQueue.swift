@@ -42,6 +42,7 @@ final class DropQueue {
         var task: Task<Void, Never>?
     }
     private(set) var captionRuns: [Clip.ID: CaptionRun] = [:]
+    private(set) var reframing = Set<Clip.ID>()
     private(set) var failedLinks = Set<Clip.ID>()
     var captionErrors: [Clip.ID: any Error] = [:]
 
@@ -439,6 +440,31 @@ final class DropQueue {
     func cancelCaptions(_ id: Clip.ID) {
         captionRuns.removeValue(forKey: id)?.task?.cancel()
         captionErrors[id] = nil
+    }
+
+    /// Toggles on-device Vision Smart Reframe; analyzes subject motion once and caches keyframes in ClipEdit.
+    func toggleSmartReframe(_ id: Clip.ID) {
+        guard let clip = clips.first(where: { $0.id == id }), let duration = clip.duration else { return }
+        if clip.edit.smartReframe {
+            updateEdit(id) { $0.smartReframe = false }
+            return
+        }
+        if !clip.edit.reframeKeyframes.isEmpty {
+            updateEdit(id) { $0.smartReframe = true }
+            return
+        }
+        guard !reframing.contains(id) else { return }
+        reframing.insert(id)
+        let url = clip.url
+        Task {
+            defer { reframing.remove(id) }
+            let keyframes = await SmartReframe.analyze(url, duration: duration)
+            guard !Task.isCancelled else { return }
+            updateEdit(id) {
+                $0.reframeKeyframes = keyframes
+                $0.smartReframe = !keyframes.isEmpty
+            }
+        }
     }
 
     /// Runs auto-captions directly on a clip (uses linked Genius/saved lyrics if present).
