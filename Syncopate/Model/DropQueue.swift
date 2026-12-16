@@ -12,7 +12,16 @@ final class DropQueue {
     static let videoExtensions: Set<String> = ["mov", "mp4", "m4v"]
 
     var clips: [Clip] = []
-    var selection: Clip.ID?
+    var selection: Clip.ID? {
+        didSet {
+            if selection != oldValue {
+                selectedFX = nil
+                selectedCaption = nil
+            }
+        }
+    }
+    var selectedFX: FXClip.ID?
+    var selectedCaption: CaptionLine.ID?
     private(set) var folder: URL?
     /// Copied FX / caption style / mix attributes for Premiere-style Paste Attributes across clips.
     private(set) var copiedAttributes: ClipEdit?
@@ -37,6 +46,46 @@ final class DropQueue {
     var captionErrors: [Clip.ID: any Error] = [:]
 
     var selected: Clip? { clips.first { $0.id == selection } }
+    var selectedFXClip: FXClip? {
+        guard let id = selectedFX else { return nil }
+        return selected?.edit.fxClips.first { $0.id == id }
+    }
+    var selectedCaptionLine: CaptionLine? {
+        guard let id = selectedCaption else { return nil }
+        return selected?.edit.captions.first { $0.id == id }
+    }
+
+    func selectFX(_ id: FXClip.ID?) {
+        selectedFX = id
+        if id != nil { selectedCaption = nil }
+    }
+
+    func selectCaption(_ id: CaptionLine.ID?) {
+        selectedCaption = id
+        if id != nil { selectedFX = nil }
+    }
+
+    func clearTimelineSelection() {
+        selectedFX = nil
+        selectedCaption = nil
+    }
+
+    /// Deletes the selected FX block or caption line on the active Sync clip; returns true when something was deleted.
+    @discardableResult
+    func deleteSelectedTimelineItem() -> Bool {
+        guard let clipID = selection else { return false }
+        if let fxID = selectedFX {
+            updateEdit(clipID) { $0.fxClips.removeAll { $0.id == fxID } }
+            selectedFX = nil
+            return true
+        }
+        if let capID = selectedCaption {
+            updateEdit(clipID) { $0.captions.removeAll { $0.id == capID } }
+            selectedCaption = nil
+            return true
+        }
+        return false
+    }
 
     func watch(_ path: String) {
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
@@ -447,6 +496,7 @@ final class DropQueue {
         let item = FXClip(fx: fx, track: track, start: s, end: e,
                           intensity: intensity ?? clip.edit.fxIntensity, speed: speed ?? clip.edit.fxSpeed)
         updateEdit(id) { $0.insertFX(item) }
+        if selection == id { selectFX(item.id) }
         return item.id
     }
 

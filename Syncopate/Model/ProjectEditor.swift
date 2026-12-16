@@ -12,6 +12,8 @@ final class ProjectEditor {
     let player = AVPlayer()
     private(set) var project = Project()
     var selection: Set<TrackClip.ID> = []
+    var selectedFX: FXClip.ID?
+    var selectedCaption: CaptionLine.ID?
     private(set) var time = 0.0
     private(set) var isPlaying = false
     private(set) var exportProgress: Double?
@@ -64,9 +66,18 @@ final class ProjectEditor {
 
     var selected: TrackClip? { selection.count == 1 ? project.clips.first { $0.id == selection.first } : nil }
     var selectedClips: [TrackClip] { project.clips.filter { selection.contains($0.id) } }
+    var selectedFXClip: FXClip? { selectedFX.flatMap { id in project.fxClips.first { $0.id == id } } }
+    var selectedCaptionLine: CaptionLine? { selectedCaption.flatMap { id in project.captions.first { $0.id == id } } }
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
     var canPaste: Bool { !clipboard.isEmpty }
+
+    private func pruneSelection() {
+        let validClips = Set(project.clips.map(\.id))
+        selection = selection.intersection(validClips)
+        if let id = selectedFX, !project.fxClips.contains(where: { $0.id == id }) { selectedFX = nil }
+        if let id = selectedCaption, !project.captions.contains(where: { $0.id == id }) { selectedCaption = nil }
+    }
 
     // MARK: Edits
 
@@ -95,6 +106,7 @@ final class ProjectEditor {
         redoStack.append(before)
         project = p
         lastKey = nil
+        pruneSelection()
         commit(rebuild: Self.needsRebuild(project, before))
     }
 
@@ -104,6 +116,7 @@ final class ProjectEditor {
         undoStack.append(before)
         project = p
         lastKey = nil
+        pruneSelection()
         commit(rebuild: Self.needsRebuild(project, before))
     }
 
@@ -222,6 +235,8 @@ final class ProjectEditor {
     }
 
     func select(_ id: TrackClip.ID, toggle: Bool = false) {
+        selectedFX = nil
+        selectedCaption = nil
         if toggle {
             if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
         } else {
@@ -229,11 +244,37 @@ final class ProjectEditor {
         }
     }
 
+    func selectFX(_ id: FXClip.ID?) {
+        selectedFX = id
+        if id != nil { selection = []; selectedCaption = nil }
+    }
+
+    func selectCaption(_ id: CaptionLine.ID?) {
+        selectedCaption = id
+        if id != nil { selection = []; selectedFX = nil }
+    }
+
+    func clearSelection() {
+        selection = []
+        selectedFX = nil
+        selectedCaption = nil
+    }
+
     func selectAll() {
+        selectedFX = nil
+        selectedCaption = nil
         selection = Set(project.clips.map(\.id))
     }
 
     func deleteSelected() {
+        if let id = selectedFX {
+            deleteFXClip(id)
+            return
+        }
+        if let id = selectedCaption {
+            deleteCaption(id)
+            return
+        }
         guard !selection.isEmpty else { return }
         let ids = selection
         change { $0.clips.removeAll { ids.contains($0.id) } }
@@ -253,6 +294,10 @@ final class ProjectEditor {
 
     /// Removes selected clips and closes the gap on each affected track by shifting later clips left.
     func rippleDeleteSelected() {
+        if selectedFX != nil || selectedCaption != nil {
+            deleteSelected()
+            return
+        }
         guard !selection.isEmpty else { return }
         let ids = selection
         change { p in
@@ -479,6 +524,10 @@ final class ProjectEditor {
     }
 
     func duplicateSelected() {
+        if let id = selectedFX {
+            duplicateFXClip(id)
+            return
+        }
         let picked = selectedClips.sorted { $0.start < $1.start }
         guard !picked.isEmpty else { return }
         let minStart = picked.map(\.start).min() ?? 0
@@ -587,7 +636,10 @@ final class ProjectEditor {
         }
     }
 
-    func deleteCaption(_ id: CaptionLine.ID) { change { $0.captions.removeAll { $0.id == id } } }
+    func deleteCaption(_ id: CaptionLine.ID) {
+        change { $0.captions.removeAll { $0.id == id } }
+        if selectedCaption == id { selectedCaption = nil }
+    }
 
     // MARK: Timed FX
 
@@ -597,6 +649,7 @@ final class ProjectEditor {
         let capEnd = project.duration > 0 ? min(project.duration, s + duration) : s + duration
         let clip = FXClip(fx: fx, track: track, start: s, end: max(s + 0.25, capEnd), intensity: project.fxIntensity, speed: project.fxSpeed)
         change { $0.insertFX(clip) }
+        selectFX(clip.id)
         return clip.id
     }
 
@@ -611,6 +664,7 @@ final class ProjectEditor {
 
     func deleteFXClip(_ id: FXClip.ID) {
         change { $0.fxClips.removeAll { $0.id == id } }
+        if selectedFX == id { selectedFX = nil }
     }
 
     @discardableResult
@@ -620,6 +674,7 @@ final class ProjectEditor {
         let end = project.duration > 0 ? min(project.duration, start + orig.duration) : start + orig.duration
         let copy = FXClip(fx: orig.fx, track: orig.track, start: start, end: max(start + 0.15, end), intensity: orig.intensity, speed: orig.speed)
         change { $0.insertFX(copy) }
+        selectFX(copy.id)
         return copy.id
     }
 

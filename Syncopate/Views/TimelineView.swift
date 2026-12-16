@@ -12,103 +12,137 @@ struct TimelineView: View {
     @State private var lastSnap: Double?
     @State private var editingCaption: CaptionLine.ID?
     private let headerWidth: CGFloat = 132
-    private let rulerHeight: CGFloat = 44
-    private let lanes: [(id: String, name: String)] = [("V1", "Video"), ("A1", "Audio"), ("T1", "Captions"), ("FX", "Effects")]
+    private let rulerHeight: CGFloat = 40
+    private let videoH: CGFloat = 52
+    private let audioH: CGFloat = 50
+    private let captionH: CGFloat = 34
+    private let fxRowH: CGFloat = 32
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                Text("TRACKS")
-                    .font(Theme.Fonts.mono(10, weight: .medium)).tracking(0.8)
-                    .foregroundStyle(Theme.muted)
-                    .padding(.leading, 16)
-                    .frame(maxWidth: .infinity, alignment: .leading).frame(height: rulerHeight)
-                    .background(Theme.surface2)
-                ForEach(lanes, id: \.id) { lane in
-                    HStack(spacing: 8) {
-                        Text(lane.id).font(Theme.Fonts.mono(12, weight: .medium)).foregroundStyle(Theme.slate)
-                        Text(lane.name).font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
-                        Spacer()
-                        if lane.id == "T1", let clip {
+        let fxCount = clip?.edit.fxTrackCount ?? 1
+        let fxTotalH = fxRowH * CGFloat(fxCount)
+        let totalH = rulerHeight + videoH + audioH + captionH + fxTotalH
+
+        ScrollView(.vertical) {
+            HStack(alignment: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    Text("TRACKS")
+                        .font(Theme.Fonts.mono(10, weight: .medium)).tracking(0.8)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.leading, 16)
+                        .frame(maxWidth: .infinity, alignment: .leading).frame(height: rulerHeight)
+                        .background(Theme.surface2)
+                    trackHeader(id: "V1", name: "Video", height: videoH)
+                    trackHeader(id: "A1", name: "Audio", height: audioH)
+                    trackHeader(id: "T1", name: "Captions", height: captionH) {
+                        if let clip {
                             Button { addCaption(clip) } label: { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)) }
                                 .buttonStyle(.plain).foregroundStyle(Theme.accent)
                                 .padding(.trailing, 10)
                                 .iconLabel("Add caption")
                         }
                     }
-                    .padding(.leading, 16)
-                    .frame(maxHeight: .infinity)
-                    .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+                    ForEach((0..<fxCount).reversed(), id: \.self) { t in
+                        trackHeader(id: "FX\(t + 1)", name: "Effects", height: fxRowH, accent: Theme.amber)
+                    }
                 }
-            }
-            .frame(width: headerWidth)
-            .overlay(alignment: .trailing) { Rectangle().fill(Theme.line).frame(width: 1) }
+                .frame(width: headerWidth)
+                .overlay(alignment: .trailing) { Rectangle().fill(Theme.line).frame(width: 1) }
 
-            GeometryReader { g in
-                let width = g.size.width - 16
-                let duration = clip?.duration ?? 0
-                let x = { (t: Double) in duration > 0 ? CGFloat(t / duration) * width : 0 }
-                VStack(spacing: 0) {
-                    Ruler(duration: duration).frame(height: rulerHeight).accessibilityHidden(true)
-                    lane { videoLane(width: width, x: x) }
-                    lane { MasterLane(clip: clip, x: x) }
-                    lane {
-                        ZStack(alignment: .leading) {
-                            if let clip, !clip.edit.captions.isEmpty {
-                                ForEach(clip.edit.captions) { line in
-                                    CaptionBlock(clip: clip, line: line, x: x, width: width, duration: duration, editing: $editingCaption)
+                GeometryReader { g in
+                    let width = max(1, g.size.width - 16)
+                    let duration = clip?.duration ?? 0
+                    let x = { (t: Double) in duration > 0 ? CGFloat(t / duration) * width : 0 }
+                    let fxY = { (track: Int) in CGFloat(fxCount - 1 - track) * fxRowH }
+                    VStack(spacing: 0) {
+                        Ruler(duration: duration).frame(height: rulerHeight).accessibilityHidden(true)
+                        lane(height: videoH) { videoLane(width: width, x: x) }
+                        lane(height: audioH) { MasterLane(clip: clip, x: x) }
+                        lane(height: captionH) {
+                            ZStack(alignment: .leading) {
+                                if let clip, !clip.edit.captions.isEmpty {
+                                    ForEach(clip.edit.captions) { line in
+                                        CaptionBlock(clip: clip, line: line, x: x, width: width, duration: duration, editing: $editingCaption)
+                                    }
                                 }
                             }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    }
-                    lane {
-                        ZStack(alignment: .leading) {
+                        ZStack(alignment: .topLeading) {
+                            VStack(spacing: 0) {
+                                ForEach((0..<fxCount).reversed(), id: \.self) { t in
+                                    Rectangle()
+                                        .fill(t % 2 == 0 ? Color.clear : Theme.surface2.opacity(0.45))
+                                        .frame(height: fxRowH)
+                                        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+                                        .contentShape(Rectangle())
+                                        .dropDestination(for: String.self) { items, loc in
+                                            guard let clip, duration > 0, let raw = items.first, let fx = FX.fromDragPayload(raw) else { return false }
+                                            let at = Double(min(max(loc.x / max(width, 1), 0), 1)) * duration
+                                            queue.addFXClip(fx, to: clip.id, at: at, track: t)
+                                            return true
+                                        }
+                                }
+                            }
                             if let clip, !clip.edit.fxClips.isEmpty {
                                 ForEach(clip.edit.fxClips) { item in
-                                    SyncFXBlock(clip: clip, item: item, x: x, width: width, duration: duration)
+                                    SyncFXBlock(clip: clip, item: item, x: x, width: width, duration: duration,
+                                                fxRowH: fxRowH, fxCount: fxCount, fxY: fxY)
                                 }
                             }
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .dropDestination(for: String.self) { items, loc in
-                            guard let clip, duration > 0, let raw = items.first, let fx = FX.fromDragPayload(raw) else { return false }
-                            let at = Double(min(max(loc.x / max(width, 1), 0), 1)) * duration
-                            queue.addFXClip(fx, to: clip.id, at: at)
-                            return true
+                        .frame(height: fxTotalH, alignment: .topLeading)
+                    }
+                    .coordinateSpace(name: "timelineContent")
+                    .padding(.trailing, 16)
+                    .overlay(alignment: .topLeading) {
+                        if duration > 0 {
+                            TimelineCursor(time: { min(playback.time, duration) }, scale: width / duration)
+                                .frame(height: totalH, alignment: .top)
+                                .padding(.top, 22)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
                         }
                     }
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { v in
+                            queue.clearTimelineSelection()
+                            scrub(to: Double(min(max(v.location.x / width, 0), 1)) * duration, width: width, duration: duration)
+                        }
+                        .onEnded { _ in lastSnap = nil })
                 }
-                .coordinateSpace(name: "timelineContent")
-                .padding(.trailing, 16)
-                .overlay(alignment: .topLeading) {
-                    if duration > 0 {
-                        TimelineCursor(time: { min(playback.time, duration) }, scale: width / duration)
-                            .padding(.top, 22)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { v in scrub(to: Double(min(max(v.location.x / width, 0), 1)) * duration, width: width, duration: duration) }
-                    .onEnded { _ in lastSnap = nil })
+                .frame(height: totalH)
+                .padding(.leading, 8)
             }
-            .padding(.leading, 8)
         }
         .editorPanel()
+    }
+
+    private func trackHeader<Trailing: View>(id: String, name: String, height: CGFloat, accent: Color? = nil,
+                                             @ViewBuilder trailing: () -> Trailing = { EmptyView() }) -> some View {
+        HStack(spacing: 8) {
+            if let accent { Rectangle().fill(accent).frame(width: 3) }
+            Text(id).font(Theme.Fonts.mono(12, weight: .medium)).foregroundStyle(Theme.slate)
+            Text(name).font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
+            Spacer()
+            trailing()
+        }
+        .padding(.leading, accent == nil ? 16 : 0)
+        .frame(height: height)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
     private func addCaption(_ clip: Clip) {
         let line = Captions.manual("New caption", at: playback.time)
         queue.updateEdit(clip.id) { $0.captions = Captions.normalized($0.captions + [line]) }
+        queue.selectCaption(line.id)
         editingCaption = line.id
     }
 
-    private func lane<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+    private func lane<C: View>(height: CGFloat, @ViewBuilder _ content: () -> C) -> some View {
         content()
-            .frame(maxHeight: .infinity)
+            .frame(height: height)
             .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
@@ -135,10 +169,10 @@ struct TimelineView: View {
     @ViewBuilder private func videoLane(width: CGFloat, x: @escaping (Double) -> CGFloat) -> some View {
         if let clip, let duration = clip.duration, duration > 0 {
             GeometryReader { g in
-                let h = g.size.height - 12
+                let h = max(12, g.size.height - 12)
                 let strip = clip.analysis?.filmstrip.map { URL(fileURLWithPath: $0) } ?? []
                 let frames = strip.isEmpty ? (clip.thumb.map { [$0] } ?? []) : strip
-                let tiles = max(1, Int(ceil(g.size.width / h)))
+                let tiles = max(1, Int(ceil(max(1, g.size.width) / h)))
                 ZStack(alignment: .leading) {
                     HStack(spacing: 0) {
                         ForEach(0..<tiles, id: \.self) { i in
@@ -253,6 +287,7 @@ private struct CaptionBlock: View {
     var body: some View {
         let w = max(14, x(line.end) - x(line.start))
         let live = playback.time >= line.start && playback.time < line.end
+        let selected = queue.selectedCaption == line.id
         HStack(spacing: 0) {
             edge(.left)
             Text(line.text)
@@ -261,14 +296,14 @@ private struct CaptionBlock: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .highPriorityGesture(drag(.body))
-                .onTapGesture(count: 2) { editing = line.id }
-                .onTapGesture { playback.seek(line.start) }
+                .onTapGesture(count: 2) { queue.selectCaption(line.id); editing = line.id }
+                .onTapGesture { queue.selectCaption(line.id); playback.seek(line.start) }
                 .onHover { $0 ? NSCursor.openHand.push() : NSCursor.pop() }
             edge(.right)
         }
         .frame(width: w, height: 22)
-        .background(RoundedRectangle(cornerRadius: 2).fill(live ? Theme.accent.opacity(0.35) : Theme.accentTint))
-        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.accent.opacity(editing == line.id ? 1 : 0.45)))
+        .background(RoundedRectangle(cornerRadius: 2).fill(selected ? Theme.accent.opacity(0.45) : (live ? Theme.accent.opacity(0.35) : Theme.accentTint)))
+        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.accent.opacity(selected || editing == line.id ? 1 : 0.45), lineWidth: selected ? 1.5 : 1))
         .clipShape(RoundedRectangle(cornerRadius: 2))
         .offset(x: x(line.start))
         .popover(isPresented: Binding(get: { editing == line.id }, set: { if !$0 { editing = nil } }), arrowEdge: .top) {
@@ -332,7 +367,7 @@ private struct CaptionBlock: View {
     }
 }
 
-/// One timed FX span on the Sync timeline: drag body to move, drag edges to resize how long it applies.
+/// One timed FX span on the Sync timeline: click to select, drag body to move across time or FX layers, drag edges to resize.
 private struct SyncFXBlock: View {
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
@@ -341,6 +376,9 @@ private struct SyncFXBlock: View {
     var x: (Double) -> CGFloat
     var width: CGFloat
     var duration: Double
+    var fxRowH: CGFloat
+    var fxCount: Int
+    var fxY: (Int) -> CGFloat
     @State private var origin: FXClip?
 
     private enum Part { case left, body, right }
@@ -348,6 +386,7 @@ private struct SyncFXBlock: View {
     var body: some View {
         let w = max(20, x(item.end) - x(item.start))
         let live = playback.time >= item.start && playback.time < item.end
+        let selected = queue.selectedFX == item.id
         HStack(spacing: 0) {
             edge(.left)
             HStack(spacing: 4) {
@@ -359,32 +398,37 @@ private struct SyncFXBlock: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .highPriorityGesture(drag(.body))
-            .onTapGesture { playback.seek(item.start) }
+            .onTapGesture {
+                queue.selectFX(item.id)
+                playback.seek(item.start)
+            }
             .onHover { $0 ? NSCursor.openHand.push() : NSCursor.pop() }
             edge(.right)
         }
-        .frame(width: w, height: 22)
-        .background(RoundedRectangle(cornerRadius: 2).fill(Theme.amber.opacity(live ? 0.5 : 0.28)))
-        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.amber.opacity(live ? 1 : 0.7), lineWidth: 1))
+        .frame(width: w, height: fxRowH - 8)
+        .background(RoundedRectangle(cornerRadius: 2).fill(Theme.amber.opacity(selected ? 0.58 : (live ? 0.45 : 0.28))))
+        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(selected ? Theme.slate : Theme.amber.opacity(live ? 1 : 0.7), lineWidth: selected ? 1.5 : 1))
         .clipShape(RoundedRectangle(cornerRadius: 2))
-        .offset(x: x(item.start))
+        .offset(x: x(item.start), y: fxY(item.track) + 4)
         .contextMenu {
             Button("Stretch to Full Clip") {
                 save(item.retimed(start: clip.edit.trimIn, end: clip.trimOut))
             }
             Button("Duplicate") {
-                queue.addFXClip(item.fx, to: clip.id, at: item.end, duration: item.duration)
+                queue.addFXClip(item.fx, to: clip.id, at: item.end, track: item.track, duration: item.duration,
+                                intensity: item.intensity, speed: item.speed)
             }
             Divider()
             Button("Delete FX", role: .destructive) {
                 queue.updateEdit(clip.id) { $0.fxClips.removeAll { $0.id == item.id } }
+                if queue.selectedFX == item.id { queue.selectFX(nil) }
             }
         }
-        .help("\(item.fx.title) (\(Timecode.short(item.start))–\(Timecode.short(item.end)))")
+        .help("FX\(item.track + 1) · \(item.fx.title) (\(Timecode.short(item.start))–\(Timecode.short(item.end)))")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.fx.title) effect, \(Timecode.short(item.start))–\(Timecode.short(item.end))")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { playback.seek(item.start) }
+        .accessibilityLabel("\(item.fx.title) effect on FX\(item.track + 1), \(Timecode.short(item.start))–\(Timecode.short(item.end))")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { queue.selectFX(item.id); playback.seek(item.start) }
     }
 
     private func edge(_ part: Part) -> some View {
@@ -397,14 +441,17 @@ private struct SyncFXBlock: View {
     private func drag(_ part: Part) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named("timelineContent"))
             .onChanged { v in
+                if queue.selectedFX != item.id { queue.selectFX(item.id) }
                 let base = origin ?? item
                 if origin == nil { origin = base }
                 let dt = Double(v.translation.width / max(width, 1)) * duration
-                let moved: FXClip
+                var moved: FXClip
                 switch part {
                 case .body:
                     let shift = min(max(dt, -base.start), duration - base.end)
                     moved = base.retimed(start: base.start + shift, end: base.end + shift)
+                    let dTrack = -Int((v.translation.height / fxRowH).rounded())
+                    moved.track = max(0, min(fxCount, base.track + dTrack))
                 case .left:
                     moved = base.retimed(start: min(max(0, base.start + dt), base.end - 0.15), end: base.end)
                 case .right:
@@ -415,15 +462,12 @@ private struct SyncFXBlock: View {
             }
             .onEnded { _ in
                 origin = nil
-                queue.updateEdit(clip.id) { _ in }
+                queue.updateFXClip(item.id, in: clip.id, persist: true) { _ in }
             }
     }
 
     private func save(_ f: FXClip, persist: Bool = true) {
-        queue.updateEdit(clip.id, persist: persist) { e in
-            guard let i = e.fxClips.firstIndex(where: { $0.id == f.id }) else { return }
-            e.fxClips[i] = f
-        }
+        queue.updateFXClip(f.id, in: clip.id, persist: persist) { $0 = f }
     }
 }
 

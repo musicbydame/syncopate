@@ -207,6 +207,8 @@ private struct EditorInspector: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .editorPanel()
         .onChange(of: editor.selection) { _, ids in if !ids.isEmpty { tab = "clip" } }
+        .onChange(of: editor.selectedFX) { _, id in if id != nil { tab = "fx" } }
+        .onChange(of: editor.selectedCaption) { _, id in if id != nil { tab = "captions" } }
     }
 }
 
@@ -217,38 +219,70 @@ private struct EditorFXPanel: View {
 
     var body: some View {
         let p = editor.project
+        let sel = editor.selectedFXClip
+        let activeIntensity = sel?.intensity ?? p.fxIntensity
+        let activeSpeed = sel?.speed ?? p.fxSpeed
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    if !p.fxClips.isEmpty || !p.fx.isEmpty {
-                        HStack {
+                    HStack(spacing: 6) {
+                        if let sel {
+                            Text("FX\(sel.track + 1)")
+                                .font(Theme.Fonts.mono(10, weight: .semibold))
+                                .foregroundStyle(Theme.accentInk)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(Rectangle().fill(Theme.amber))
+                            Text(sel.fx.title)
+                                .font(Theme.Fonts.medium(12)).foregroundStyle(Theme.slate).lineLimit(1)
                             Spacer()
-                            EditorButton(title: "Clear", warning: true) { editor.change { $0.fxClips = []; $0.fx = [] } }
+                            EditorButton(title: "Delete", warning: true) { editor.deleteFXClip(sel.id) }
+                        } else {
+                            Text("NEW FX DEFAULTS")
+                                .font(Theme.Fonts.mono(10, weight: .medium)).foregroundStyle(Theme.faint).tracking(0.6)
+                            Spacer()
+                            if !p.fxClips.isEmpty || !p.fx.isEmpty {
+                                EditorButton(title: "Clear all", warning: true) {
+                                    editor.change { $0.fxClips = []; $0.fx = [] }
+                                    editor.selectFX(nil)
+                                }
+                            }
                         }
                     }
                     HStack(spacing: 8) {
                         Text("Intensity").font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
                         EditorSlider(value: Binding(
-                            get: { editor.project.fxIntensity },
-                            set: { v in editor.change(key: "fxIntensity") { $0.fxIntensity = v } }),
+                            get: { activeIntensity },
+                            set: { v in
+                                if let sel {
+                                    editor.updateFXClip(sel.id, key: "intensity") { $0.intensity = v }
+                                } else {
+                                    editor.change(key: "fxIntensity") { $0.fxIntensity = v }
+                                }
+                            }),
                                in: 0.25...1.5)
                             .tint(Theme.accent)
                             .accessibilityLabel("Intensity")
-                        Text("\(Int((p.fxIntensity * 100).rounded()))%")
+                        Text("\(Int((activeIntensity * 100).rounded()))%")
                             .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted).frame(width: 38, alignment: .trailing)
                     }
                     HStack {
                         Text("Rate").font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
                         Spacer()
                         EditorSegments(options: [(0.5, "½×"), (1.0, "1×"), (2.0, "2×")], selection: Binding(
-                            get: { p.fxSpeed },
-                            set: { v in editor.change { $0.fxSpeed = v } }))
+                            get: { activeSpeed },
+                            set: { v in
+                                if let sel {
+                                    editor.updateFXClip(sel.id, key: "speed") { $0.speed = v }
+                                } else {
+                                    editor.change { $0.fxSpeed = v }
+                                }
+                            }))
                         .accessibilityLabel("Rate")
                     }
                 }
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface2))
-                .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.line))
+                .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(sel != nil ? Theme.amber.opacity(0.65) : Theme.line))
 
                 ForEach(FX.Category.allCases, id: \.self) { cat in
                     VStack(alignment: .leading, spacing: 8) {
@@ -262,6 +296,43 @@ private struct EditorFXPanel: View {
                                     editor.addFXClip(fx)
                                 }
                             }
+                        }
+                    }
+                }
+
+                if !p.fxClips.isEmpty {
+                    Divider().overlay(Theme.line)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("APPLIED (\(p.fxClips.count))")
+                            .font(Theme.Fonts.mono(10.5, weight: .medium)).foregroundStyle(Theme.faint).tracking(0.8)
+                        ForEach(p.fxClips.sorted { a, b in a.track != b.track ? a.track > b.track : a.start < b.start }) { item in
+                            let isSel = editor.selectedFX == item.id
+                            HStack(spacing: 8) {
+                                Button {
+                                    editor.selectFX(item.id)
+                                    editor.seek(item.start)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Text("FX\(item.track + 1)")
+                                            .font(Theme.Fonts.mono(9.5, weight: .semibold))
+                                            .foregroundStyle(isSel ? Theme.accentInk : Theme.amber)
+                                            .padding(.horizontal, 4).padding(.vertical, 1)
+                                            .background(Rectangle().fill(isSel ? Theme.amber : Theme.amber.opacity(0.16)))
+                                        Text(item.fx.title).font(Theme.Fonts.medium(12)).foregroundStyle(Theme.slate)
+                                        Text("\(Timecode.short(item.start))–\(Timecode.short(item.end))")
+                                            .font(Theme.Fonts.mono(10.5)).foregroundStyle(Theme.muted)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+                                Button { editor.deleteFXClip(item.id) } label: {
+                                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint)
+                                }
+                                .buttonStyle(.plain).iconLabel("Remove \(item.fx.title)")
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 2).fill(isSel ? Theme.amber.opacity(0.18) : Theme.surface2))
+                            .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(isSel ? Theme.amber : .clear))
                         }
                     }
                 }
@@ -511,7 +582,9 @@ private struct EditorTimeline: View {
         let p = editor.project
         let zoom = CGFloat(editor.zoom)
         let width = max(1200, CGFloat(max(p.duration, 30) + 20) * zoom)
-        let totalH = rulerH + capH + fxH + laneH * CGFloat(p.tracks)
+        let fxCount = p.fxTrackCount
+        let fxTotalH = fxH * CGFloat(fxCount)
+        let totalH = rulerH + capH + fxTotalH + laneH * CGFloat(p.tracks)
 
         VStack(alignment: .leading, spacing: 0) {
             toolbar
@@ -529,7 +602,7 @@ private struct EditorTimeline: View {
                         .background(Theme.surface2)
 
                         captionHeader
-                        fxHeader
+                        ForEach((0..<fxCount).reversed(), id: \.self) { t in fxHeader(t) }
                         ForEach((0..<p.tracks).reversed(), id: \.self) { t in trackHeader(t) }
                     }
                     .frame(width: headerW, alignment: .top)
@@ -547,14 +620,26 @@ private struct EditorTimeline: View {
                                     .gesture(DragGesture(minimumDistance: 0).onChanged { editor.seek(Double($0.location.x / zoom)) })
                                 Rectangle().fill(Theme.surface3).frame(width: width, height: capH)
                                     .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
-                                Rectangle().fill(Theme.surface3).frame(width: width, height: fxH)
-                                    .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
                                     .contentShape(Rectangle())
-                                    .dropDestination(for: String.self) { items, loc in
-                                        guard let raw = items.first, let fx = FX.fromDragPayload(raw) else { return false }
-                                        editor.addFXClip(fx, at: Double(loc.x / zoom))
-                                        return true
+                                    .onTapGesture(coordinateSpace: .local) { loc in
+                                        editor.clearSelection()
+                                        editor.seek(Double(loc.x / zoom))
                                     }
+                                ForEach((0..<fxCount).reversed(), id: \.self) { t in
+                                    Rectangle().fill(t % 2 == 0 ? Theme.surface3 : Theme.surface)
+                                        .frame(width: width, height: fxH)
+                                        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+                                        .contentShape(Rectangle())
+                                        .onTapGesture(coordinateSpace: .local) { loc in
+                                            editor.clearSelection()
+                                            editor.seek(Double(loc.x / zoom))
+                                        }
+                                        .dropDestination(for: String.self) { items, loc in
+                                            guard let raw = items.first, let fx = FX.fromDragPayload(raw) else { return false }
+                                            editor.addFXClip(fx, at: Double(loc.x / zoom), track: t)
+                                            return true
+                                        }
+                                }
                                 ForEach((0..<p.tracks).reversed(), id: \.self) { t in lane(t, width: width, zoom: zoom) }
                             }
                             .overlay(alignment: .topLeading) {
@@ -569,15 +654,15 @@ private struct EditorTimeline: View {
                                 Color.clear
                                     .frame(width: width, height: laneH * CGFloat(p.tracks))
                                     .contentShape(Rectangle())
-                                    .offset(y: rulerH + capH + fxH)
-                                    .gesture(marqueeGesture(zoom: zoom))
+                                    .offset(y: rulerH + capH + fxTotalH)
+                                    .gesture(marqueeGesture(zoom: zoom, fxTotalH: fxTotalH))
                             }
 
                             ForEach(p.captions) { line in
                                 CaptionChip(line: line, zoom: zoom, height: capH - 8).offset(y: rulerH + 4)
                             }
                             ForEach(p.fxClips) { item in
-                                EditorFXChip(item: item, zoom: zoom, height: fxH - 8).offset(y: rulerH + capH + 4)
+                                EditorFXChip(item: item, zoom: zoom, fxH: fxH, fxY: fxY)
                             }
                             ForEach(p.clips) { c in
                                 ClipBlock(clip: c, zoom: zoom, laneH: laneH, y: y, groupDrag: $groupDrag)
@@ -595,6 +680,7 @@ private struct EditorTimeline: View {
                                 .frame(height: totalH, alignment: .top)
                                 .allowsHitTesting(false)
                         }
+                        .coordinateSpace(name: "editorTimeline")
                         .frame(width: width, height: totalH, alignment: .topLeading)
                     }
                 }
@@ -624,6 +710,13 @@ private struct EditorTimeline: View {
                 EditorButton(title: "Copy") { editor.copySelected() }.help("Copy (⌘C)")
                 EditorButton(title: "Duplicate") { editor.duplicateSelected() }.help("Duplicate (⌘D)")
                 EditorButton(title: "Delete", warning: true) { editor.deleteSelected() }.help("Delete (⌫)")
+            } else if let fx = editor.selectedFXClip {
+                GlassChip("FX\(fx.track + 1) · \(fx.fx.title)", tone: .amber)
+                EditorButton(title: "Duplicate") { editor.duplicateFXClip(fx.id) }.help("Duplicate (⌘D)")
+                EditorButton(title: "Delete", warning: true) { editor.deleteFXClip(fx.id) }.help("Delete (⌫)")
+            } else if let cap = editor.selectedCaptionLine {
+                GlassChip("Caption", tone: .violet)
+                EditorButton(title: "Delete", warning: true) { editor.deleteCaption(cap.id) }.help("Delete (⌫)")
             }
             if editor.canPaste {
                 EditorButton(title: "Paste") { editor.paste() }.help("Paste at playhead (⌘V)")
@@ -676,12 +769,12 @@ private struct EditorTimeline: View {
         .overlay(alignment: .top) { Rectangle().fill(t == editor.project.tracks - 1 ? Theme.line2 : Theme.line).frame(height: 1) }
     }
 
-    private var fxHeader: some View {
-        let count = editor.project.fxClips.count
+    private func fxHeader(_ t: Int) -> some View {
+        let count = editor.project.fxClips.filter { $0.track == t }.count
         return HStack(spacing: 8) {
             Rectangle().fill(Theme.amber).frame(width: 3)
             Image(systemName: "sparkles").font(.system(size: 11)).foregroundStyle(Theme.amber)
-            Text("FX").font(Theme.Fonts.mono(11.5, weight: .semibold)).foregroundStyle(Theme.slate)
+            Text("FX\(t + 1)").font(Theme.Fonts.mono(11.5, weight: .semibold)).foregroundStyle(Theme.slate)
             Text("Effects").font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.muted)
             Spacer(minLength: 0)
             if count > 0 {
@@ -696,11 +789,11 @@ private struct EditorTimeline: View {
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
-    private func marqueeGesture(zoom: CGFloat) -> some Gesture {
+    private func marqueeGesture(zoom: CGFloat, fxTotalH: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { v in
-                // Gesture coordinates are local to the tracks box (starts at y = rulerH + capH + fxH).
-                let topY = rulerH + capH + fxH
+                // Gesture coordinates are local to the tracks box (starts at y = rulerH + capH + fxTotalH).
+                let topY = rulerH + capH + fxTotalH
                 let start = CGPoint(x: v.startLocation.x, y: v.startLocation.y + topY)
                 let cur = CGPoint(x: max(0, v.location.x), y: max(topY, v.location.y + topY))
                 marqueeStart = start
@@ -713,6 +806,8 @@ private struct EditorTimeline: View {
                                        width: max(10, CGFloat(c.length) * zoom), height: laneH - 10)
                     if box.intersects(frame) { hit.insert(c.id) }
                 }
+                editor.selectedFX = nil
+                editor.selectedCaption = nil
                 editor.selection = hit
             }
             .onEnded { _ in
@@ -721,7 +816,13 @@ private struct EditorTimeline: View {
             }
     }
 
-    private func y(_ track: Int) -> CGFloat { rulerH + capH + fxH + CGFloat(editor.project.tracks - 1 - track) * laneH }
+    private func fxY(_ track: Int) -> CGFloat {
+        rulerH + capH + CGFloat(editor.project.fxTrackCount - 1 - track) * fxH
+    }
+
+    private func y(_ track: Int) -> CGFloat {
+        rulerH + capH + fxH * CGFloat(editor.project.fxTrackCount) + CGFloat(editor.project.tracks - 1 - track) * laneH
+    }
 
     private func lane(_ t: Int, width: CGFloat, zoom: CGFloat) -> some View {
         Rectangle()
@@ -780,16 +881,23 @@ private struct CaptionChip: View {
 
     var body: some View {
         let live = editor.time >= line.start && editor.time < line.end
+        let selected = editor.selectedCaption == line.id
         Text(line.text).font(Theme.Fonts.body(10.5)).foregroundStyle(Theme.slate).lineLimit(1)
             .padding(.horizontal, 4)
             .frame(width: max(10, CGFloat(line.end - line.start) * zoom), height: height, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 2).fill(live ? Theme.accent.opacity(0.35) : Theme.accentTint))
-            .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.accent.opacity(0.45)))
+            .background(RoundedRectangle(cornerRadius: 2).fill(selected ? Theme.accent.opacity(0.45) : (live ? Theme.accent.opacity(0.35) : Theme.accentTint)))
+            .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.accent.opacity(selected ? 1 : 0.45), lineWidth: selected ? 1.5 : 1))
             .clipShape(RoundedRectangle(cornerRadius: 2))
             .offset(x: CGFloat(line.start) * zoom + dx)
-            .onTapGesture { editor.seek(line.start) }
-            .gesture(DragGesture(minimumDistance: 2)
-                .onChanged { dx = max($0.translation.width, -CGFloat(line.start) * zoom) }
+            .onTapGesture {
+                editor.selectCaption(line.id)
+                editor.seek(line.start)
+            }
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("editorTimeline"))
+                .onChanged {
+                    editor.selectCaption(line.id)
+                    dx = max($0.translation.width, -CGFloat(line.start) * zoom)
+                }
                 .onEnded { _ in
                     let shift = Double(dx / zoom)
                     dx = 0
@@ -798,17 +906,18 @@ private struct CaptionChip: View {
             .contextMenu { Button("Delete Caption", role: .destructive) { editor.deleteCaption(line.id) } }
             .help(line.text)
             .accessibilityLabel("Caption: \(line.text), \(Timecode.short(line.start))–\(Timecode.short(line.end))")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { editor.seek(line.start) }
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { editor.selectCaption(line.id); editor.seek(line.start) }
     }
 }
 
-/// One timed FX span on the Editor FX lane: drag body to move, drag edges to resize how long it applies.
+/// One timed FX span on the Editor FX lanes: click to select, drag body to move across time or FX layers, drag edges to resize.
 private struct EditorFXChip: View {
     @Environment(ProjectEditor.self) private var editor
     var item: FXClip
     var zoom: CGFloat
-    var height: CGFloat
+    var fxH: CGFloat
+    var fxY: (Int) -> CGFloat
     @State private var ghost: FXClip?
 
     private enum Part { case left, body, right }
@@ -816,6 +925,9 @@ private struct EditorFXChip: View {
     var body: some View {
         let f = ghost ?? item
         let live = editor.time >= f.start && editor.time < f.end
+        let selected = editor.selectedFX == item.id
+        let maxTrack = max(editor.project.fxTrackCount - 1, f.track)
+        let shownY = fxY(min(f.track, maxTrack)) + 4
         HStack(spacing: 0) {
             edge(.left)
             HStack(spacing: 4) {
@@ -827,25 +939,28 @@ private struct EditorFXChip: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .highPriorityGesture(drag(.body))
-            .onTapGesture { editor.seek(f.start) }
+            .onTapGesture {
+                editor.selectFX(item.id)
+                editor.seek(f.start)
+            }
             .onHover { $0 ? NSCursor.openHand.push() : NSCursor.pop() }
             edge(.right)
         }
-        .frame(width: max(20, CGFloat(f.duration) * zoom), height: height)
-        .background(RoundedRectangle(cornerRadius: 2).fill(Theme.amber.opacity(live ? 0.5 : 0.28)))
-        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.amber.opacity(live ? 1 : 0.7), lineWidth: 1))
+        .frame(width: max(20, CGFloat(f.duration) * zoom), height: fxH - 8)
+        .background(RoundedRectangle(cornerRadius: 2).fill(Theme.amber.opacity(selected ? 0.58 : (live ? 0.45 : 0.28))))
+        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(selected ? Theme.slate : Theme.amber.opacity(live ? 1 : 0.7), lineWidth: selected ? 1.5 : 1))
         .clipShape(RoundedRectangle(cornerRadius: 2))
-        .offset(x: CGFloat(f.start) * zoom)
+        .offset(x: CGFloat(f.start) * zoom, y: shownY)
         .contextMenu {
             Button("Duplicate") { editor.duplicateFXClip(item.id) }
             Divider()
             Button("Delete FX", role: .destructive) { editor.deleteFXClip(item.id) }
         }
-        .help("\(item.fx.title) (\(Timecode.short(f.start))–\(Timecode.short(f.end)))")
+        .help("FX\(f.track + 1) · \(item.fx.title) (\(Timecode.short(f.start))–\(Timecode.short(f.end)))")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.fx.title) effect, \(Timecode.short(f.start))–\(Timecode.short(f.end))")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { editor.seek(f.start) }
+        .accessibilityLabel("\(item.fx.title) effect on FX\(f.track + 1), \(Timecode.short(f.start))–\(Timecode.short(f.end))")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { editor.selectFX(item.id); editor.seek(f.start) }
     }
 
     private func edge(_ part: Part) -> some View {
@@ -856,13 +971,17 @@ private struct EditorFXChip: View {
     }
 
     private func drag(_ part: Part) -> some Gesture {
-        DragGesture(minimumDistance: 2)
+        DragGesture(minimumDistance: 2, coordinateSpace: .named("editorTimeline"))
             .onChanged { v in
+                if editor.selectedFX != item.id { editor.selectFX(item.id) }
                 let dt = Double(v.translation.width / zoom)
                 switch part {
                 case .body:
                     let s = max(0, item.start + dt)
-                    ghost = item.retimed(start: s, end: s + item.duration)
+                    var moved = item.retimed(start: s, end: s + item.duration)
+                    let dTrack = -Int((v.translation.height / fxH).rounded())
+                    moved.track = max(0, min(editor.project.fxTrackCount, item.track + dTrack))
+                    ghost = moved
                 case .left:
                     let s = min(max(0, item.start + dt), item.end - 0.15)
                     ghost = item.retimed(start: s, end: item.end)

@@ -42,65 +42,116 @@ struct FXInspectorView: View {
         }
     }
 
+    private var selectedFX: FXClip? {
+        guard let id = queue.selectedFX else { return nil }
+        return edit.fxClips.first { $0.id == id }
+    }
+
     private var tuningCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if !edit.fxClips.isEmpty || !edit.fx.isEmpty {
-                HStack {
+        let sel = selectedFX
+        let activeIntensity = sel?.intensity ?? edit.fxIntensity
+        let activeSpeed = sel?.speed ?? edit.fxSpeed
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                if let sel {
+                    Text("FX\(sel.track + 1)")
+                        .font(Theme.Fonts.mono(10, weight: .semibold))
+                        .foregroundStyle(Theme.accentInk)
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(Rectangle().fill(Theme.amber))
+                    Text(sel.fx.title)
+                        .font(Theme.Fonts.medium(12)).foregroundStyle(Theme.slate).lineLimit(1)
                     Spacer()
-                    EditorButton(title: "Clear all", warning: true) {
-                        queue.updateEdit(clip.id) { $0.fxClips = []; $0.fx = [] }
+                    EditorButton(title: "Delete", warning: true) {
+                        queue.updateEdit(clip.id) { $0.fxClips.removeAll { $0.id == sel.id } }
+                        queue.selectFX(nil)
+                    }
+                } else {
+                    Text("NEW FX DEFAULTS")
+                        .font(Theme.Fonts.mono(10, weight: .medium)).foregroundStyle(Theme.faint).tracking(0.6)
+                    Spacer()
+                    if !edit.fxClips.isEmpty || !edit.fx.isEmpty {
+                        EditorButton(title: "Clear all", warning: true) {
+                            queue.updateEdit(clip.id) { $0.fxClips = []; $0.fx = [] }
+                            queue.selectFX(nil)
+                        }
                     }
                 }
             }
             HStack(spacing: 10) {
                 Text("Intensity").font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
                 EditorSlider(value: Binding(
-                    get: { edit.fxIntensity },
-                    set: { v in queue.updateEdit(clip.id, persist: false) { $0.fxIntensity = v } }),
-                       in: 0.25...1.5) { editing in if !editing { queue.updateEdit(clip.id) { _ in } } }
+                    get: { activeIntensity },
+                    set: { v in
+                        if let sel {
+                            queue.updateFXClip(sel.id, in: clip.id, persist: false) { $0.intensity = v }
+                        } else {
+                            queue.updateEdit(clip.id, persist: false) { $0.fxIntensity = v }
+                        }
+                    }),
+                       in: 0.25...1.5) { editing in
+                    if !editing { queue.updateEdit(clip.id) { _ in } }
+                }
                     .tint(Theme.accent)
                     .accessibilityLabel("Intensity")
-                Text("\(Int((edit.fxIntensity * 100).rounded()))%")
+                Text("\(Int((activeIntensity * 100).rounded()))%")
                     .font(Theme.Fonts.mono(12)).foregroundStyle(Theme.muted).frame(width: 40, alignment: .trailing)
             }
             HStack {
                 Text("Rate").font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.muted)
                 Spacer()
                 EditorSegments(options: [(0.5, "½×"), (1.0, "1×"), (2.0, "2×")], selection: Binding(
-                    get: { edit.fxSpeed },
-                    set: { v in queue.updateEdit(clip.id) { $0.fxSpeed = v } }))
+                    get: { activeSpeed },
+                    set: { v in
+                        if let sel {
+                            queue.updateFXClip(sel.id, in: clip.id) { $0.speed = v }
+                        } else {
+                            queue.updateEdit(clip.id) { $0.fxSpeed = v }
+                        }
+                    }))
                     .accessibilityLabel("Rate")
             }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface2))
-        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.line))
+        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(sel != nil ? Theme.amber.opacity(0.65) : Theme.line))
     }
 
     private var activeList: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("APPLIED (\(edit.fxClips.count))")
                 .font(Theme.Fonts.mono(10.5, weight: .medium)).foregroundStyle(Theme.faint).tracking(0.8)
-            ForEach(edit.fxClips) { item in
+            ForEach(edit.fxClips.sorted { a, b in a.track != b.track ? a.track > b.track : a.start < b.start }) { item in
+                let isSel = queue.selectedFX == item.id
                 HStack(spacing: 8) {
-                    Button { playback.seek(item.start) } label: {
+                    Button {
+                        queue.selectFX(item.id)
+                        playback.seek(item.start)
+                    } label: {
                         HStack(spacing: 6) {
+                            Text("FX\(item.track + 1)")
+                                .font(Theme.Fonts.mono(9.5, weight: .semibold))
+                                .foregroundStyle(isSel ? Theme.accentInk : Theme.amber)
+                                .padding(.horizontal, 4).padding(.vertical, 1)
+                                .background(Rectangle().fill(isSel ? Theme.amber : Theme.amber.opacity(0.16)))
                             Text(item.fx.title).font(Theme.Fonts.medium(12)).foregroundStyle(Theme.slate)
                             Text("\(Timecode.short(item.start))–\(Timecode.short(item.end))")
                                 .font(Theme.Fonts.mono(10.5)).foregroundStyle(Theme.muted)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(.plain)
-                    Spacer()
                     Button {
                         queue.updateEdit(clip.id) { $0.fxClips.removeAll { $0.id == item.id } }
+                        if queue.selectedFX == item.id { queue.selectFX(nil) }
                     } label: {
                         Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.faint)
                     }
                     .buttonStyle(.plain).iconLabel("Remove \(item.fx.title)")
                 }
                 .padding(.horizontal, 8).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface2))
+                .background(RoundedRectangle(cornerRadius: 2).fill(isSel ? Theme.amber.opacity(0.18) : Theme.surface2))
+                .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(isSel ? Theme.amber : .clear))
             }
         }
     }

@@ -43,6 +43,8 @@ struct InspectorView: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .editorPanel()
+        .onChange(of: queue.selectedFX) { _, id in if id != nil { tab = .fx } }
+        .onChange(of: queue.selectedCaption) { _, id in if id != nil { tab = .captions } }
     }
 
     @ViewBuilder private var clipCard: some View {
