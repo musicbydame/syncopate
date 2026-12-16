@@ -6,6 +6,16 @@ struct BeatGrid: Codable, Sendable, Hashable {
     var drop: Double?
 }
 
+/// Candidate highlight window for one-click Best Reel Cut trimming.
+struct ReelCutCandidate: Identifiable, Hashable, Sendable {
+    var id: String
+    var title: String
+    var start: Double
+    var end: Double
+    var score: Double
+    var duration: Double { max(0, end - start) }
+}
+
 /// Spectral-flux onsets → comb-filter tempo + phase → beat times; low-end energy rise → drop.
 enum BeatGridAnalyzer {
     static func analyze(_ x: [Float], sampleRate sr: Double, minBPM: Double = 85, maxBPM: Double = 175) -> BeatGrid? {
@@ -90,5 +100,107 @@ enum BeatGridAnalyzer {
             }
         }
         return BeatGrid(bpm: (bpm * 10).rounded() / 10, beats: beats, drop: drop)
+    }
+
+    /// Ranks up to 3 highlight windows (Drop Cut, Full Build, Vocal/Peak Energy) snapped to the beat grid when available.
+    static func suggestCuts(duration: Double, grid: BeatGrid?, peaks: [Float], peaksRate: Double?,
+                            offset: Double, nudge: Double, captions: [CaptionLine]) -> [ReelCutCandidate] {
+        guard duration.isFinite, duration >= 3 else { return [] }
+        let shift = nudge
+        let beats = (grid?.beats ?? []).map { $0 - shift }.filter { $0 >= 0 && $0 <= duration }
+        let drop = grid?.drop.map { $0 - shift }.flatMap { ($0 >= 0 && $0 <= duration) ? $0 : nil }
+
+        func snap(_ t: Double) -> Double {
+            let clamped = min(max(0, t), duration)
+            guard let nearest = beats.min(by: { abs($0 - clamped) < abs($1 - clamped) }),
+                  abs(nearest - clamped) <= 0.6 else { return clamped }
+            return nearest
+        }
+
+        func window(around center: Double, target: Double, preRatio: Double) -> (Double, Double) {
+            let len = min(target, duration)
+            var s = max(0, center - len * preRatio)
+            var e = min(duration, s + len)
+            if e - s < len { s = max(0, e - len) }
+            let ss = snap(s)
+            let se = max(ss + min(3, duration - ss), snap(e))
+            return (ss, min(duration, se))
+        }
+
+        var raw: [ReelCutCandidate] = []
+
+        // 1. Drop Cut (~16s: ~4s buildup into the drop + payoff)
+        if let drop {
+            let (s15, e15) = window(around: drop, target: 16, preRatio: 0.28)
+            raw.append(ReelCutCandidate(id: "drop-cut", title: "Drop Cut · \(Int((e15 - s15).rounded()))s", start: s15, end: e15, score: 1.0))
+
+            if duration >= 22 {
+                let (s30, e30) = window(around: drop, target: 30, preRatio: 0.35)
+                if abs(s30 - s15) > 2 || abs(e30 - e15) > 4 {
+                    raw.append(ReelCutCandidate(id: "full-build", title: "Full Build · \(Int((e30 - s30).rounded()))s", start: s30, end: e30, score: 0.85))
+                }
+            }
+        }
+
+        // 2. Vocal Hook (densest captioned span, ~15–22s)
+        if !captions.isEmpty {
+            let target = min(18, duration)
+            var bestScore = 0.0
+            var bestStart = 0.0
+            for line in captions {
+                let s = max(0, min(line.start - 0.4, duration - target))
+                let e = min(duration, s + target)
+                let wordCount = captions.reduce(0) { acc, l in
+                    acc + l.words.filter { $0.start >= s && $0.end <= e }.count
+                }
+                let score = Double(wordCount)
+                if score > bestScore { bestScore = score; bestStart = s }
+            }
+            if bestScore >= 4 {
+                let s = snap(bestStart)
+                let e = min(duration, max(s + min(3, duration - s), snap(min(duration, s + target))))
+                raw.append(ReelCutCandidate(id: "vocal-hook", title: "Vocal Hook · \(Int((e - s).rounded()))s", start: s, end: e, score: 0.9))
+            }
+        }
+
+        // 3. Peak Energy (~15s highest RMS window from waveform peaks)
+        let clipPeaks: [Float] = {
+            guard !peaks.isEmpty else { return [] }
+            if let rate = peaksRate, rate > 0 {
+                let startIdx = Int(((offset + nudge) * rate).rounded())
+                let count = max(1, Int((duration * rate).rounded()))
+                return AudioSyncEngine.segment(peaks, start: startIdx, count: count)
+            }
+            return peaks
+        }()
+
+        if clipPeaks.count >= 8 {
+            let target = min(15, duration)
+            let binsPerSec = Double(clipPeaks.count) / duration
+            let winBins = max(1, min(clipPeaks.count, Int((target * binsPerSec).rounded())))
+            var prefix = [Double](repeating: 0, count: clipPeaks.count + 1)
+            for i in clipPeaks.indices { prefix[i + 1] = prefix[i] + Double(clipPeaks[i]) }
+            var bestSum = -1.0, bestIdx = 0
+            for i in 0...(clipPeaks.count - winBins) {
+                let sum = prefix[i + winBins] - prefix[i]
+                if sum > bestSum { bestSum = sum; bestIdx = i }
+            }
+            let s = snap(Double(bestIdx) / binsPerSec)
+            let e = min(duration, max(s + min(3, duration - s), snap(min(duration, s + target))))
+            raw.append(ReelCutCandidate(id: "peak-energy", title: "Peak Energy · \(Int((e - s).rounded()))s", start: s, end: e, score: 0.78))
+        }
+
+        // Deduplicate heavily overlapping windows (>75% IoU) while keeping highest-scored first.
+        var picked: [ReelCutCandidate] = []
+        for cand in raw.sorted(by: { $0.score > $1.score }) {
+            let overlaps = picked.contains { existing in
+                let inter = max(0, min(existing.end, cand.end) - max(existing.start, cand.start))
+                let union = max(0.001, max(existing.end, cand.end) - min(existing.start, cand.start))
+                return inter / union > 0.75
+            }
+            if !overlaps { picked.append(cand) }
+            if picked.count == 3 { break }
+        }
+        return picked
     }
 }

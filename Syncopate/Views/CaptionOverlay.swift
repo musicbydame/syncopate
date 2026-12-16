@@ -27,6 +27,43 @@ struct CaptionOverlay: View {
     }
 }
 
+/// Opening 0–3 s scroll-stopping hook banner in the upper safe zone; pure function of time for preview/export parity.
+struct HookBannerOverlay: View {
+    var text: String
+    var trimIn: Double
+    var time: Double
+
+    static func opacity(trimIn: Double, at time: Double) -> Double {
+        let elapsed = time - trimIn
+        guard elapsed >= -0.02, elapsed <= 3.2 else { return 0 }
+        let fadeIn = clamp(elapsed / 0.16)
+        let fadeOut = elapsed > 2.95 ? clamp((3.2 - elapsed) / 0.25) : 1.0
+        return easeOut(fadeIn) * fadeOut
+    }
+
+    var body: some View {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let alpha = clean.isEmpty ? 0 : Self.opacity(trimIn: trimIn, at: time)
+        GeometryReader { g in
+            if alpha > 0.005 {
+                let s = g.size.width / 1080
+                Text(clean)
+                    .font(.system(size: 62 * s, weight: .bold).width(.condensed))
+                    .foregroundStyle(Color(white: 0.06))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 34 * s)
+                    .padding(.vertical, 20 * s)
+                    .background(RoundedRectangle(cornerRadius: 14 * s, style: .continuous).fill(.white.opacity(0.96)))
+                    .shadow(color: .black.opacity(0.35), radius: 18 * s, y: 6 * s)
+                    .frame(maxWidth: g.size.width * 0.82)
+                    .opacity(alpha)
+                    .position(x: g.size.width / 2, y: g.size.width / 1080 * 380)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 // MARK: Curves
 
 private func clamp(_ x: Double) -> Double { min(max(x, 0), 1) }

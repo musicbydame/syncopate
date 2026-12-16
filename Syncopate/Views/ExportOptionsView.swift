@@ -7,12 +7,20 @@ struct ExportButton: View {
     var disabled: Bool
     var duration: Double
     var landscape = false
-    /// Renders with the chosen settings and returns the file to reveal.
+    /// Optional Trial Reel A/B hook variants; when 2+ are set, offers one-click multi-variant export.
+    var hookVariants: [String] = []
+    /// Renders with the chosen settings and returns the file(s) to reveal.
     var run: (ExportSettings) async throws -> URL
+    var runVariants: ((ExportSettings, [String]) async throws -> [URL])? = nil
 
     @State private var open = false
     @State private var settings = ExportSettings.saved
+    @State private var exportAB = false
     @State private var error: String?
+
+    private var activeVariants: [String] {
+        hookVariants.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
 
     var body: some View {
         EditorButton(title: progress.map { "Exporting \(Int($0 * 100))%" } ?? "Export",
@@ -51,13 +59,17 @@ struct ExportButton: View {
                                    selection: $settings.quality)
                 }
             }
+            if activeVariants.count >= 2, runVariants != nil {
+                Toggle("Export Trial Reel A/B (\(activeVariants.count) hook variants)", isOn: $exportAB)
+                    .font(Theme.Fonts.body(12.5))
+            }
             let size = settings.size(landscape: landscape)
             Text("\(Int(size.width))×\(Int(size.height)) · \(settings.bitrate.map { "\($0 / 1_000_000) Mbps · " } ?? "")≈ \(ByteCountFormatter.string(fromByteCount: Int64(settings.estimatedBytes(duration: duration)), countStyle: .file))")
                 .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
             HStack {
                 Spacer()
                 EditorButton(title: "Cancel") { open = false }.keyboardShortcut(.cancelAction)
-                EditorButton(title: "Export", primary: true) { export() }.keyboardShortcut(.defaultAction)
+                EditorButton(title: (exportAB && activeVariants.count >= 2) ? "Export \(activeVariants.count) Variants" : "Export", primary: true) { export() }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(18)
@@ -77,8 +89,16 @@ struct ExportButton: View {
         open = false
         ExportSettings.saved = settings
         let settings = settings
+        let variants = (exportAB && activeVariants.count >= 2) ? activeVariants : []
         Task {
-            do { NSWorkspace.shared.activateFileViewerSelecting([try await run(settings)]) } catch is CancellationError {
+            do {
+                if !variants.isEmpty, let runVariants {
+                    let urls = try await runVariants(settings, variants)
+                    NSWorkspace.shared.activateFileViewerSelecting(urls)
+                } else {
+                    NSWorkspace.shared.activateFileViewerSelecting([try await run(settings)])
+                }
+            } catch is CancellationError {
             } catch { self.error = error.localizedDescription }
         }
     }

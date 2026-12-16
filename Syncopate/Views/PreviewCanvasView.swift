@@ -11,8 +11,13 @@ struct PreviewCanvasView: View {
     var body: some View {
         ZStack {
             PlayerLayerView(player: playback.player)
-            if let e = playback.clip?.edit, !e.captions.isEmpty {
-                CaptionOverlay(lines: e.captions, style: e.captionStyle, position: e.captionPosition, size: e.captionSize, time: playback.time)
+            if let e = playback.clip?.edit {
+                if !e.captions.isEmpty {
+                    CaptionOverlay(lines: e.captions, style: e.captionStyle, position: e.captionPosition, size: e.captionSize, time: playback.time)
+                }
+                if !e.hookTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    HookBannerOverlay(text: e.hookTitle, trimIn: e.trimIn, time: playback.time)
+                }
             }
             SafeZoneOverlay(mode: zones)
         }

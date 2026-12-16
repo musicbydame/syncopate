@@ -68,6 +68,9 @@ struct ClipEdit: Codable, Sendable, Hashable {
     var fxFromDrop = true
     var fxIntensity = 0.75
     var fxSpeed = 1.0
+    /// Opening 0–3 s on-screen hook text (empty = off) and optional Trial Reel A/B hook variants.
+    var hookTitle = ""
+    var hookVariants: [String] = []
 
     init() {}
 
@@ -83,6 +86,7 @@ struct ClipEdit: Codable, Sendable, Hashable {
         vocalPath = v(.vocalPath, vocalPath)
         fx = v(.fx, fx); fxClips = v(.fxClips, fxClips); fxFromDrop = v(.fxFromDrop, fxFromDrop)
         fxIntensity = v(.fxIntensity, fxIntensity); fxSpeed = v(.fxSpeed, fxSpeed)
+        hookTitle = v(.hookTitle, hookTitle); hookVariants = v(.hookVariants, hookVariants)
     }
 
     /// Same values the Audio tab's Studio / Club segment sets.

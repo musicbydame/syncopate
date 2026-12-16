@@ -270,22 +270,53 @@ final class Playback {
     }
 
     /// Renders the loaded clip to ~/Movies/Syncopate Exports with the chosen export settings: center-crop fill like the preview,
-    /// burned-in captions, and the synced mix (always the master, whatever A/B is monitoring). Sources are only read.
-    func export(_ settings: ExportSettings) async throws -> URL {
+    /// burned-in captions + optional opening hook, and the synced mix (always the master, whatever A/B is monitoring). Sources are only read.
+    func export(_ settings: ExportSettings, hookOverride: String? = nil, nameSuffix: String? = nil) async throws -> URL {
         guard exportProgress == nil else { throw ExportFailure.busy }
+        return try await renderExport(settings, hookOverride: hookOverride, nameSuffix: nameSuffix) { [weak self] p in
+            Task { @MainActor in self?.exportProgress = p }
+        }
+    }
+
+    /// Exports multiple Trial Reel A/B hook variants in one pass (e.g. Hook A, Hook B, Hook C).
+    func exportVariants(_ settings: ExportSettings, hooks: [String]) async throws -> [URL] {
+        guard exportProgress == nil else { throw ExportFailure.busy }
+        let clean = hooks.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !clean.isEmpty else { return [try await export(settings)] }
+        exportProgress = 0
+        defer { exportProgress = nil }
+        let labels = ["Hook A", "Hook B", "Hook C", "Hook D"]
+        var urls: [URL] = []
+        let total = Double(clean.count)
+        for (i, hook) in clean.enumerated() {
+            let suffix = i < labels.count ? labels[i] : "Hook \(i + 1)"
+            let url = try await renderExport(settings, hookOverride: hook, nameSuffix: suffix, manageProgress: false) { [weak self] p in
+                let overall = (Double(i) + p) / total
+                Task { @MainActor in self?.exportProgress = overall }
+            }
+            urls.append(url)
+        }
+        return urls
+    }
+
+    private func renderExport(_ settings: ExportSettings, hookOverride: String?, nameSuffix: String?,
+                              manageProgress: Bool = true,
+                              onProgress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard let clip, let built = composition, compositionKey == requestedKey else { throw ExportFailure.loading }
         guard !clip.isLinked || tracks.master != nil else { throw ExportFailure.missingMusic }
         // Never mutated after build, so handing it to AVFoundation's export queues is safe.
         nonisolated(unsafe) let composition = built
         player.pause()
-        exportProgress = 0
-        defer { exportProgress = nil }
+        if manageProgress { exportProgress = 0 }
+        defer { if manageProgress { exportProgress = nil } }
         let folder = URL(fileURLWithPath: Prefs.home + "/Movies/Syncopate Exports", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let out = Exporter.freeURL(in: folder, base: "\(clip.name) reel", ext: settings.fileExtension)
+        let baseName = nameSuffix.map { "\(clip.name) reel - \($0)" } ?? "\(clip.name) reel"
+        let out = Exporter.freeURL(in: folder, base: baseName, ext: settings.fileExtension)
 
         let size = settings.size(landscape: false)
         let edit = clip.edit
+        let hookText = (hookOverride ?? edit.hookTitle).trimmingCharacters(in: .whitespacesAndNewlines)
         // Snapshot the mix and trims before the first suspension. The selected clip may change mid-export.
         let trimIn = self.trimIn, trimOut = self.trimOut
         let audio = mix(end: trimOut, switchAt: nil, exporting: true)
@@ -305,12 +336,21 @@ final class Playback {
         video.renderSize = size
         video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(settings.fps))
         var overlay: (@MainActor @Sendable (Double) -> CGImage?)?
-        if !edit.captions.isEmpty {
+        if !edit.captions.isEmpty || !hookText.isEmpty {
             overlay = { @MainActor @Sendable t in
-                guard Captions.active(in: edit.captions, style: edit.captionStyle, at: t) != nil else { return nil }
-                let r = ImageRenderer(content: CaptionOverlay(lines: edit.captions, style: edit.captionStyle, position: edit.captionPosition,
-                                                              size: edit.captionSize, time: t)
-                    .frame(width: size.width, height: size.height))
+                let hasCap = !edit.captions.isEmpty && Captions.active(in: edit.captions, style: edit.captionStyle, at: t) != nil
+                let hasHook = !hookText.isEmpty && HookBannerOverlay.opacity(trimIn: trimIn, at: t) > 0.005
+                guard hasCap || hasHook else { return nil }
+                let view = ZStack {
+                    if hasCap {
+                        CaptionOverlay(lines: edit.captions, style: edit.captionStyle, position: edit.captionPosition,
+                                       size: edit.captionSize, time: t)
+                    }
+                    if hasHook {
+                        HookBannerOverlay(text: hookText, trimIn: trimIn, time: t)
+                    }
+                }.frame(width: size.width, height: size.height)
+                let r = ImageRenderer(content: view)
                 r.scale = 1
                 return r.cgImage
             }
@@ -319,7 +359,7 @@ final class Playback {
         try await Exporter.render(inputs,
                                   timeRange: CMTimeRange(start: CMTime(seconds: trimIn, preferredTimescale: 600),
                                                          end: CMTime(seconds: trimOut, preferredTimescale: 600)),
-                                  settings: settings, to: out, overlay: overlay) { [weak self] p in Task { @MainActor in self?.exportProgress = p } }
+                                  settings: settings, to: out, overlay: overlay, progress: onProgress)
         return out
     }
 

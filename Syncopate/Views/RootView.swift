@@ -218,12 +218,19 @@ private struct TopBar: View {
                         .transition(.opacity)
                 }
                 ExportButton(progress: playback.exportProgress, disabled: queue.selected?.duration == nil,
-                             duration: queue.selected.map { $0.trimOut - $0.edit.trimIn } ?? 0) { settings in
+                             duration: queue.selected.map { $0.trimOut - $0.edit.trimIn } ?? 0,
+                             hookVariants: queue.selected?.edit.hookVariants ?? [],
+                             run: { settings in
                     guard let id = queue.selected?.id else { throw CocoaError(.fileReadUnknown) }
                     let url = try await playback.export(settings)
                     queue.setStatus(id, .exported)
                     return url
-                }
+                }, runVariants: { settings, hooks in
+                    guard let id = queue.selected?.id else { throw CocoaError(.fileReadUnknown) }
+                    let urls = try await playback.exportVariants(settings, hooks: hooks)
+                    queue.setStatus(id, .exported)
+                    return urls
+                })
             } else if mode == .editor {
                 Rectangle().fill(Theme.line2).frame(width: 1, height: 20)
                 EditorSegments(options: [(false, "9:16"), (true, "16:9")], selection: Binding(

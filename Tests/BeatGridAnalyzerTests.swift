@@ -47,4 +47,19 @@ struct BeatGridAnalyzerTests {
         let grid = try #require(BeatGridAnalyzer.analyze(x, sampleRate: 8000))
         #expect(abs(grid.bpm - bpm) <= 1)
     }
+
+    @Test func suggestCutsAnchorsAroundDropAndStaysInBounds() throws {
+        let (x, _) = synthTrack(bpm: 128, dropBeat: 64, seconds: 64)
+        let grid = try #require(BeatGridAnalyzer.analyze(x, sampleRate: 8000))
+        let drop = try #require(grid.drop)
+        let peaks = AudioSyncEngine.peaks(x, buckets: 640)
+        let cuts = BeatGridAnalyzer.suggestCuts(
+            duration: 64, grid: grid, peaks: peaks, peaksRate: nil, offset: 0, nudge: 0, captions: []
+        )
+        #expect(!cuts.isEmpty)
+        let dropCut = try #require(cuts.first { $0.id == "drop-cut" })
+        #expect(dropCut.start >= 0 && dropCut.end <= 64)
+        #expect(dropCut.start < drop && dropCut.end > drop)
+        #expect(dropCut.duration >= 12 && dropCut.duration <= 20)
+    }
 }
