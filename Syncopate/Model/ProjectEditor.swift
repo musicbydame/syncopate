@@ -3,6 +3,7 @@ import AppKit
 import CoreImage
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 import os
 
 /// State and player for the free-edit Editor window: stacked video tracks, no auto-sync.
@@ -1168,6 +1169,24 @@ final class ProjectEditor {
     }
 
     // MARK: Export
+
+    /// Exports the current Editor timeline as Final Cut Pro XML v1.10 (`.fcpxml`) for FCP, DaVinci Resolve, or Premiere Pro.
+    func exportFCPXML() {
+        let panel = NSSavePanel()
+        panel.title = "Export FCPXML Timeline"
+        let baseName = url?.deletingPathExtension().lastPathComponent ?? "Syncopate Timeline"
+        panel.nameFieldStringValue = "\(baseName).fcpxml"
+        panel.allowedContentTypes = [UTType(filenameExtension: "fcpxml") ?? .xml]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let xml = FCPXMLExporter.generate(project: project, name: url.deletingPathExtension().lastPathComponent, fps: 30)
+        do {
+            try Data(xml.utf8).write(to: url, options: .atomic)
+            saveError = nil
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } catch {
+            saveError = "FCPXML export failed: \(error.localizedDescription)"
+        }
+    }
 
     static func captionFrame(_ project: Project, size: CGSize, time: Double) -> CGImage? {
         guard Captions.active(in: project.captions, style: project.captionStyle, at: time) != nil else { return nil }

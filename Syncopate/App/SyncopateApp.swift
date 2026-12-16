@@ -322,6 +322,9 @@ struct SyncopateApp: App {
                     .disabled(router.mode != .editor)
                 Button("Rename…") { if router.mode == .editor { editor.saveAs(rename: true) } }
                     .disabled(router.mode != .editor)
+                Divider()
+                Button("Export FCPXML…") { if router.mode == .editor { editor.exportFCPXML() } }
+                    .disabled(router.mode != .editor || editor.project.clips.isEmpty)
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("Undo") {

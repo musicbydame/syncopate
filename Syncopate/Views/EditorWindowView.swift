@@ -135,6 +135,23 @@ private struct EditorStage: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: 14) {
+                if !editor.project.landscape {
+                    Button {
+                        let order = ["off", "ig", "tiktok", "both"]
+                        zones = order[((order.firstIndex(of: zones) ?? 0) + 1) % order.count]
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: zones == "off" ? "rectangle.dashed" : "rectangle.inset.filled")
+                            Text(["ig": "IG Reels", "tiktok": "TikTok", "both": "Both"][zones] ?? "Safe zones")
+                                .font(Theme.Fonts.body(12.5))
+                        }
+                        .foregroundStyle(zones == "off" ? Theme.muted : Theme.slate)
+                    }
+                    .accessibilityLabel("Safe zones")
+                    .accessibilityValue(["ig": "IG Reels", "tiktok": "TikTok", "both": "Both"][zones] ?? "Off")
+                    .help("Cycle safe zones (IG Reels / TikTok / Both / Off)")
+                }
+                Spacer()
                 Button { AppRouter.clearTextFocus(); editor.toggle() } label: { Image(systemName: editor.isPlaying ? "pause.fill" : "play.fill") }
                     .accessibilityLabel(editor.isPlaying ? "Pause" : "Play")
                     .help("Play / Pause (Space)")
@@ -143,6 +160,16 @@ private struct EditorStage: View {
                 Text(Timecode.smpte(editor.time)).foregroundStyle(Theme.slate)
                 Rectangle().fill(Theme.line2).frame(width: 1, height: 14)
                 Text(Timecode.smpte(editor.project.duration)).foregroundStyle(Theme.muted)
+                Spacer()
+                Button { editor.exportFCPXML() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.and.arrow.up")
+                        Text("FCPXML").font(Theme.Fonts.body(12))
+                    }
+                    .foregroundStyle(editor.project.clips.isEmpty ? Theme.faint : Theme.muted)
+                }
+                .disabled(editor.project.clips.isEmpty)
+                .help("Export FCPXML 1.10 for Final Cut Pro, DaVinci Resolve, or Premiere Pro")
             }
             .font(Theme.Fonts.mono(13, weight: .medium))
             .buttonStyle(.plain)
