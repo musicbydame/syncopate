@@ -321,9 +321,15 @@ final class DropQueue {
 
     /// Pastes FX, caption style/layout, loudness, and blend onto another clip (keeps its trim, nudge, and caption words).
     func pasteAttributes(to id: Clip.ID) {
-        guard let src = copiedAttributes else { return }
+        guard let src = copiedAttributes, let dest = clips.first(where: { $0.id == id }) else { return }
+        let maxEnd = dest.duration ?? .infinity
         updateEdit(id) { e in
             e.fx = src.fx
+            e.fxClips = src.fxClips.compactMap { item in
+                guard item.start < maxEnd - 0.15 else { return nil }
+                return FXClip(fx: item.fx, track: item.track, start: item.start, end: min(maxEnd, item.end),
+                              intensity: item.intensity, speed: item.speed)
+            }
             e.fxFromDrop = src.fxFromDrop
             e.fxIntensity = src.fxIntensity
             e.fxSpeed = src.fxSpeed
@@ -430,14 +436,27 @@ final class DropQueue {
         captionRuns[id] = run
     }
 
-    /// Drops a timed FX span onto a clip's FX lane at `start` (clamped to clip duration).
-    func addFXClip(_ fx: FX, to id: Clip.ID, at start: Double, duration span: Double = 2.0) {
-        guard let clip = clips.first(where: { $0.id == id }) else { return }
+    /// Drops a timed FX span onto a clip's FX lane at `start` (auto-bumping to a new FX layer on overlap).
+    @discardableResult
+    func addFXClip(_ fx: FX, to id: Clip.ID, at start: Double, track: Int = 0, duration span: Double = 2.0,
+                   intensity: Double? = nil, speed: Double? = nil) -> FXClip.ID? {
+        guard let clip = clips.first(where: { $0.id == id }) else { return nil }
         let maxEnd = clip.duration ?? (start + span)
         let s = min(max(0, start), max(0, maxEnd - 0.25))
         let e = min(maxEnd, max(s + 0.25, s + span))
-        let item = FXClip(fx: fx, start: s, end: e, intensity: clip.edit.fxIntensity, speed: clip.edit.fxSpeed)
-        updateEdit(id) { $0.fxClips.append(item) }
+        let item = FXClip(fx: fx, track: track, start: s, end: e,
+                          intensity: intensity ?? clip.edit.fxIntensity, speed: speed ?? clip.edit.fxSpeed)
+        updateEdit(id) { $0.insertFX(item) }
+        return item.id
+    }
+
+    func updateFXClip(_ fxID: FXClip.ID, in id: Clip.ID, persist: Bool = true, _ mutate: (inout FXClip) -> Void) {
+        updateEdit(id, persist: persist) { e in
+            guard let i = e.fxClips.firstIndex(where: { $0.id == fxID }) else { return }
+            var copy = e.fxClips[i]
+            mutate(&copy)
+            e.updateFX(copy)
+        }
     }
 
     nonisolated static func probe(_ url: URL) async throws -> (duration: Double, size: CGSize, fps: Double, thumb: URL) {

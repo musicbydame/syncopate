@@ -93,3 +93,23 @@ private func clip(_ track: Int, _ start: Double, _ length: Double) -> TrackClip 
     #expect(project.captionAudio(.track(1)).clips.isEmpty)
     #expect(project.clips.first?.volume == 0)
 }
+
+@Test func fxClipsAutoLayerOnOverlapAndCollapseWhenRemoved() {
+    var project = Project()
+    let a = project.insertFX(FXClip(fx: .zoom, start: 1, end: 3))
+    let b = project.insertFX(FXClip(fx: .flash, start: 2, end: 4))
+    let c = project.insertFX(FXClip(fx: .shake, start: 2.5, end: 3.5))
+    let d = project.insertFX(FXClip(fx: .rgb, start: 3, end: 5))  // butts against `a` on FX1
+    #expect(a.track == 0 && b.track == 1 && c.track == 2 && d.track == 0)
+    #expect(project.fxTrackCount == 3)
+
+    // Removing the top layers collapses trailing empty rows automatically.
+    project.fxClips.removeAll { $0.id == b.id || $0.id == c.id }
+    #expect(project.fxTrackCount == 1)
+
+    // Sync ClipEdit mirrors the exact same auto-layering behavior.
+    var edit = ClipEdit()
+    let s1 = edit.insertFX(FXClip(fx: .vignette, start: 0, end: 2))
+    let s2 = edit.insertFX(FXClip(fx: .vhs, start: 1, end: 3))
+    #expect(s1.track == 0 && s2.track == 1 && edit.fxTrackCount == 2)
+}

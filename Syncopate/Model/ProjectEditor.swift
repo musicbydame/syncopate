@@ -591,17 +591,21 @@ final class ProjectEditor {
 
     // MARK: Timed FX
 
-    func addFXClip(_ fx: FX, at start: Double? = nil, duration: Double = 2.0) {
+    @discardableResult
+    func addFXClip(_ fx: FX, at start: Double? = nil, track: Int = 0, duration: Double = 2.0) -> FXClip.ID {
         let s = max(0, start ?? time)
         let capEnd = project.duration > 0 ? min(project.duration, s + duration) : s + duration
-        let clip = FXClip(fx: fx, start: s, end: max(s + 0.25, capEnd), intensity: project.fxIntensity, speed: project.fxSpeed)
-        change { $0.fxClips.append(clip) }
+        let clip = FXClip(fx: fx, track: track, start: s, end: max(s + 0.25, capEnd), intensity: project.fxIntensity, speed: project.fxSpeed)
+        change { $0.insertFX(clip) }
+        return clip.id
     }
 
     func updateFXClip(_ id: FXClip.ID, key: String? = nil, _ f: (inout FXClip) -> Void) {
         change(key: key.map { "fx-\(id)-\($0)" }) { p in
             guard let i = p.fxClips.firstIndex(where: { $0.id == id }) else { return }
-            f(&p.fxClips[i])
+            var copy = p.fxClips[i]
+            f(&copy)
+            p.updateFX(copy)
         }
     }
 
@@ -609,10 +613,14 @@ final class ProjectEditor {
         change { $0.fxClips.removeAll { $0.id == id } }
     }
 
-    func duplicateFXClip(_ id: FXClip.ID) {
-        guard let orig = project.fxClips.first(where: { $0.id == id }) else { return }
-        let copy = FXClip(fx: orig.fx, start: orig.end, end: orig.end + orig.duration, intensity: orig.intensity, speed: orig.speed)
-        change { $0.fxClips.append(copy) }
+    @discardableResult
+    func duplicateFXClip(_ id: FXClip.ID) -> FXClip.ID? {
+        guard let orig = project.fxClips.first(where: { $0.id == id }) else { return nil }
+        let start = project.duration > 0 ? min(orig.end, max(0, project.duration - orig.duration)) : orig.end
+        let end = project.duration > 0 ? min(project.duration, start + orig.duration) : start + orig.duration
+        let copy = FXClip(fx: orig.fx, track: orig.track, start: start, end: max(start + 0.15, end), intensity: orig.intensity, speed: orig.speed)
+        change { $0.insertFX(copy) }
+        return copy.id
     }
 
     /// Mono mix of the project's audio at `rate`, placed by timestamp so gaps between clips stay silent.
@@ -886,7 +894,7 @@ final class ProjectEditor {
         if p.fx.isEmpty && p.fxClips.isEmpty {
             var instructions: [AVVideoCompositionInstruction] = []
             for (a, b) in zip(cuts, cuts.dropFirst()) where b > a {
-                let mid = (a + b).seconds / 2
+                let aSec = a.seconds, bSec = b.seconds, mid = (aSec + bSec) / 2
                 let ins = AVMutableVideoCompositionInstruction()
                 ins.timeRange = CMTimeRange(start: a, end: b)
                 ins.layerInstructions = order.map { track, t in
@@ -894,15 +902,24 @@ final class ProjectEditor {
                     if let f = frames.first(where: { $0.clip.track == track && $0.clip.start <= mid && mid < $0.clip.end }) {
                         layer.setTransform(f.transform, at: a)
                         let c = f.clip
-                        if c.fadeIn > 0.01 {
-                            let d = min(c.fadeIn, c.length / 2)
-                            layer.setOpacityRamp(fromStartOpacity: 0, toEndOpacity: 1,
-                                                 timeRange: CMTimeRange(start: sec(c.start), duration: sec(d)))
+                        // Clamp every opacity ramp strictly inside [a, b] so overlapping tracks never invalidate the composition.
+                        let inDur = c.fadeIn > 0.01 ? min(c.fadeIn, c.length / 2) : 0
+                        let outDur = c.fadeOut > 0.01 ? min(c.fadeOut, c.length / 2) : 0
+                        let inStart = c.start, inEnd = c.start + inDur
+                        let outStart = c.end - outDur, outEnd = c.end
+                        if inDur > 0 && aSec < inEnd && bSec > inStart {
+                            let s = max(aSec, inStart), e = min(bSec, inEnd)
+                            let op0 = Float(max(0, min(1, (s - inStart) / inDur)))
+                            let op1 = Float(max(0, min(1, (e - inStart) / inDur)))
+                            layer.setOpacityRamp(fromStartOpacity: op0, toEndOpacity: op1,
+                                                 timeRange: CMTimeRange(start: sec(s), end: sec(e)))
                         }
-                        if c.fadeOut > 0.01 {
-                            let d = min(c.fadeOut, c.length / 2)
-                            layer.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0,
-                                                 timeRange: CMTimeRange(start: sec(c.end - d), duration: sec(d)))
+                        if outDur > 0 && aSec < outEnd && bSec > outStart {
+                            let s = max(aSec, outStart), e = min(bSec, outEnd)
+                            let op0 = Float(max(0, min(1, (outEnd - s) / outDur)))
+                            let op1 = Float(max(0, min(1, (outEnd - e) / outDur)))
+                            layer.setOpacityRamp(fromStartOpacity: op0, toEndOpacity: op1,
+                                                 timeRange: CMTimeRange(start: sec(s), end: sec(e)))
                         }
                     } else {
                         layer.setOpacity(0, at: a)
@@ -917,10 +934,12 @@ final class ProjectEditor {
             var instructions: [EditorFXInstruction] = []
             for (a, b) in zip(cuts, cuts.dropFirst()) where b > a {
                 let mid = (a + b).seconds / 2
-                // Bottom-to-top draw order for CoreImage compositing.
-                let layers: [(trackID: CMPersistentTrackID, transform: CGAffineTransform)] = order.reversed().compactMap { track, t in
+                // Bottom-to-top draw order for CoreImage compositing, preserving clip fades alongside FX.
+                let layers: [EditorFXInstruction.Layer] = order.reversed().compactMap { track, t in
                     guard let f = frames.first(where: { $0.clip.track == track && $0.clip.start <= mid && mid < $0.clip.end }) else { return nil }
-                    return (t.trackID, f.transform)
+                    let c = f.clip
+                    return EditorFXInstruction.Layer(trackID: t.trackID, transform: f.transform,
+                                                     start: c.start, end: c.end, fadeIn: c.fadeIn, fadeOut: c.fadeOut)
                 }
                 instructions.append(EditorFXInstruction(timeRange: CMTimeRange(start: a, end: b), canvas: canvas,
                                                         layers: layers, fx: p.fx, fxClips: p.fxClips, timing: timing))
@@ -966,18 +985,41 @@ final class ProjectEditor {
 
 /// Carries multi-track layout + FX settings into `EditorFXCompositor` for both preview and export.
 private final class EditorFXInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
+    struct Layer: Sendable {
+        let trackID: CMPersistentTrackID
+        let transform: CGAffineTransform
+        let start: Double
+        let end: Double
+        let fadeIn: Double
+        let fadeOut: Double
+
+        func opacity(at t: Double) -> Double {
+            let len = max(0.001, end - start)
+            var alpha = 1.0
+            if fadeIn > 0.01 {
+                let d = min(fadeIn, len / 2)
+                alpha = min(alpha, max(0, min(1, (t - start) / d)))
+            }
+            if fadeOut > 0.01 {
+                let d = min(fadeOut, len / 2)
+                alpha = min(alpha, max(0, min(1, (end - t) / d)))
+            }
+            return alpha
+        }
+    }
+
     let timeRange: CMTimeRange
     let enablePostProcessing = false
     let containsTweening = true
     let requiredSourceTrackIDs: [NSValue]?
     let passthroughTrackID: CMPersistentTrackID = kCMPersistentTrackID_Invalid
     let canvas: CGSize
-    let layers: [(trackID: CMPersistentTrackID, transform: CGAffineTransform)]
+    let layers: [Layer]
     let fx: Set<FX>
     let fxClips: [FXClip]
     let timing: FX.Timing
 
-    init(timeRange: CMTimeRange, canvas: CGSize, layers: [(trackID: CMPersistentTrackID, transform: CGAffineTransform)],
+    init(timeRange: CMTimeRange, canvas: CGSize, layers: [Layer],
          fx: Set<FX>, fxClips: [FXClip], timing: FX.Timing) {
         self.timeRange = timeRange
         self.canvas = canvas
@@ -1009,18 +1051,26 @@ private final class EditorFXCompositor: NSObject, AVVideoCompositing {
             return request.finish(with: CocoaError(.fileReadUnknown))
         }
         let rect = CGRect(origin: .zero, size: ins.canvas)
+        let t = request.compositionTime.seconds
         var composed = CIImage(color: .black).cropped(to: rect)
         let flipCanvas = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: ins.canvas.height)
         for layer in ins.layers {
             guard let pb = request.sourceFrame(byTrackID: layer.trackID) else { continue }
+            let alpha = layer.opacity(at: t)
+            guard alpha > 0.001 else { continue }
             let src = CIImage(cvPixelBuffer: pb)
             // Convert bottom-left CoreImage coords → top-left AVFoundation coords → apply layer transform → back to bottom-left.
             let flipSrc = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: src.extent.height)
             let matrix = flipSrc.concatenating(layer.transform).concatenating(flipCanvas)
-            let placed = src.transformed(by: matrix).cropped(to: rect)
+            var placed = src.transformed(by: matrix).cropped(to: rect)
+            if alpha < 0.999 {
+                placed = placed.applyingFilter("CIColorMatrix", parameters: [
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha),
+                ])
+            }
             composed = placed.composited(over: composed)
         }
-        let out = FX.render(composed, t: request.compositionTime.seconds, clips: ins.fxClips, legacyFX: ins.fx, timing: ins.timing).cropped(to: rect)
+        let out = FX.render(composed, t: t, clips: ins.fxClips, legacyFX: ins.fx, timing: ins.timing).cropped(to: rect)
         ci.render(out, to: dst, bounds: rect, colorSpace: nil)
         request.finish(withComposedVideoFrame: dst)
     }

@@ -382,17 +382,14 @@ private final class FXState: @unchecked Sendable {
     private var fx: Set<FX> = []
     private var clips: [FXClip] = []
     private var timing = FX.Timing(beats: [], drop: nil, fromDrop: true)
-    private var key = ""
 
     func get() -> (Set<FX>, [FXClip], FX.Timing) { lock.lock(); defer { lock.unlock() }; return (fx, clips, timing) }
 
     /// Returns whether anything changed.
     func set(_ fx: Set<FX>, _ clips: [FXClip], _ timing: FX.Timing) -> Bool {
-        let clipKey = clips.map { "\($0.fx.rawValue):\($0.start):\($0.end):\($0.intensity):\($0.speed)" }.joined(separator: ",")
-        let k = "\(fx.map(\.rawValue).sorted())|\(clipKey)|\(timing.beats.count)|\(timing.beats.first ?? 0)|\(timing.drop ?? -1)|\(timing.fromDrop)|\(timing.intensity)|\(timing.speed)"
         lock.lock(); defer { lock.unlock() }
-        guard k != key else { return false }
-        (self.fx, self.clips, self.timing, key) = (fx, clips, timing, k)
+        guard fx != self.fx || clips != self.clips || timing != self.timing else { return false }
+        (self.fx, self.clips, self.timing) = (fx, clips, timing)
         return true
     }
 }

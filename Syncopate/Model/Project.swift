@@ -142,6 +142,24 @@ struct Project: Codable, Hashable, Sendable {
         clips.append(c)
     }
 
+    var fxTrackCount: Int { FXClip.trackCount(in: fxClips) }
+
+    func fitsFX(_ clip: FXClip) -> Bool { FXClip.fits(clip, in: fxClips) }
+
+    /// Places an FX clip on its requested FX layer or bumps up to the first free FX layer so overlapping FX never stack.
+    @discardableResult
+    mutating func insertFX(_ clip: FXClip) -> FXClip {
+        let placed = FXClip.placed(clip, in: fxClips)
+        fxClips.append(placed)
+        return placed
+    }
+
+    /// Updates an existing FX clip, bumping it to a free FX layer if the new span overlaps another FX on the same layer.
+    mutating func updateFX(_ updated: FXClip) {
+        guard let i = fxClips.firstIndex(where: { $0.id == updated.id }) else { return }
+        fxClips[i] = FXClip.placed(updated, in: fxClips)
+    }
+
     /// Cuts the clip at timeline time `t`; returns the new right-hand piece's id.
     @discardableResult
     mutating func split(_ id: TrackClip.ID, at t: Double) -> TrackClip.ID? {

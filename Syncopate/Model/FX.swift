@@ -2,13 +2,37 @@ import CoreImage
 import Foundation
 
 /// A timed FX span placed on a clip or timeline (CapCut / TikTok style): drag to move, drag edges to resize.
+/// `track` is the FX layer index (`0 = FX1` bottom; higher tracks render on top).
 struct FXClip: Codable, Hashable, Identifiable, Sendable {
     var id = UUID()
     var fx: FX
+    var track: Int = 0
     var start: Double
     var end: Double
     var intensity: Double = 0.75
     var speed: Double = 1.0
+
+    init(id: UUID = UUID(), fx: FX, track: Int = 0, start: Double, end: Double, intensity: Double = 0.75, speed: Double = 1.0) {
+        self.id = id
+        self.fx = fx
+        self.track = max(0, track)
+        self.start = max(0, start)
+        self.end = max(self.start + 0.15, end)
+        self.intensity = intensity
+        self.speed = speed
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func v<T: Decodable>(_ k: CodingKeys, _ d: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? d }
+        id = v(.id, UUID())
+        fx = try c.decode(FX.self, forKey: .fx)
+        track = max(0, v(.track, 0))
+        start = max(0, try c.decode(Double.self, forKey: .start))
+        end = max(start + 0.15, try c.decode(Double.self, forKey: .end))
+        intensity = v(.intensity, 0.75)
+        speed = v(.speed, 1.0)
+    }
 
     var duration: Double { max(0.1, end - start) }
 
@@ -17,6 +41,28 @@ struct FXClip: Codable, Hashable, Identifiable, Sendable {
         copy.start = max(0, s)
         copy.end = max(copy.start + 0.15, e)
         return copy
+    }
+
+    /// True when `item` sits on its FX layer without overlapping another FX clip on that layer.
+    static func fits(_ item: FXClip, in clips: [FXClip]) -> Bool {
+        item.start >= 0 && item.track >= 0 && clips.allSatisfy {
+            $0.id == item.id || $0.track != item.track || $0.end <= item.start + 1e-6 || $0.start >= item.end - 1e-6
+        }
+    }
+
+    /// Places `item` on its requested FX layer or bumps up to the first free FX layer above it.
+    static func placed(_ item: FXClip, in clips: [FXClip]) -> FXClip {
+        var c = item
+        c.start = max(0, c.start)
+        c.end = max(c.start + 0.15, c.end)
+        c.track = max(0, c.track)
+        while !fits(c, in: clips) { c.track += 1 }
+        return c
+    }
+
+    /// Number of FX rows to show (always at least 1; empty trailing layers collapse automatically).
+    static func trackCount(in clips: [FXClip]) -> Int {
+        max(1, (clips.map(\.track).max() ?? -1) + 1)
     }
 }
 
@@ -85,10 +131,13 @@ enum FX: String, Codable, CaseIterable, Sendable, Hashable {
         return FX(rawValue: String(s.dropFirst(dragPrefix.count)))
     }
 
-    /// Renders all timed `FXClip`s active at `t` (plus any legacy whole-clip `fx` set).
+    /// Renders all timed `FXClip`s active at `t` in ascending FX-layer order (`FX1` bottom → higher layers on top).
     static func render(_ image: CIImage, t: Double, clips: [FXClip], legacyFX: Set<FX> = [], timing: Timing) -> CIImage {
         var out = legacyFX.isEmpty ? image : render(image, t: t, fx: legacyFX, timing: timing)
-        for c in clips where t >= c.start && t < c.end {
+        let active = clips.enumerated()
+            .filter { t >= $0.element.start && t < $0.element.end }
+            .sorted { a, b in a.element.track != b.element.track ? a.element.track < b.element.track : a.offset < b.offset }
+        for (_, c) in active {
             var local = timing
             local.intensity = c.intensity
             local.speed = c.speed
