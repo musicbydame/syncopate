@@ -113,3 +113,24 @@ private func clip(_ track: Int, _ start: Double, _ length: Double) -> TrackClip 
     let s2 = edit.insertFX(FXClip(fx: .vhs, start: 1, end: 3))
     #expect(s1.track == 0 && s2.track == 1 && edit.fxTrackCount == 2)
 }
+
+@Test func moveGroupShiftsClipsFXAndCaptionsTogetherOrNothing() {
+    var p = Project()
+    p.tracks = 2
+    p.insert(clip(0, 2, 2))
+    p.insert(clip(0, 10, 2))  // unselected blocker
+    p.fxClips = [FXClip(fx: FX.allCases[0], track: 0, start: 3, end: 4, intensity: 1, speed: 1)]
+    p.captions = [Captions.manual("hi there", at: 5)]
+    let (c, f, cap) = (p.clips[0].id, p.fxClips[0].id, p.captions[0].id)
+
+    let moved = p.moveGroup(clips: [c], fx: [f], captions: [cap], by: -10, trackDelta: 1)  // clamps to earliest start
+    #expect(moved)
+    let m = p.clips.first { $0.id == c }!
+    #expect(m.start == 0 && m.track == 1)
+    #expect(p.fxClips[0].start == 1 && abs(p.captions[0].start - 3) < 1e-9)
+
+    p.clips = p.clips.map { var x = $0; x.track = 0; return x }
+    let blocked = p
+    let rejected = !p.moveGroup(clips: [c], fx: [f], captions: [cap], by: 9, trackDelta: 0)  // clip would hit the blocker
+    #expect(rejected && p == blocked)
+}

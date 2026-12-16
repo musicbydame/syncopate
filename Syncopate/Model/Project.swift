@@ -160,6 +160,33 @@ struct Project: Codable, Hashable, Sendable {
         fxClips[i] = FXClip.placed(updated, in: fxClips)
     }
 
+    /// Shifts a mixed selection together by `dt` (clips also by `trackDelta`). Returns false and changes nothing
+    /// when a moved clip would overlap an unselected one; FX bump to a free layer like any other FX edit.
+    @discardableResult
+    mutating func moveGroup(clips ids: Set<TrackClip.ID>, fx fxIDs: Set<FXClip.ID>, captions capIDs: Set<CaptionLine.ID>,
+                            by dt: Double, trackDelta: Int) -> Bool {
+        let moving = clips.filter { ids.contains($0.id) }
+        let movingFX = fxClips.filter { fxIDs.contains($0.id) }
+        let starts = moving.map(\.start) + movingFX.map(\.start) + captions.filter { capIDs.contains($0.id) }.map(\.start)
+        guard let minStart = starts.min() else { return false }
+        // Clamp uniformly so relative spacing and track offsets stay intact.
+        let safeDT = max(dt, -minStart)
+        let safeTrack = moving.isEmpty ? 0 : min(max(trackDelta, -(moving.map(\.track).min() ?? 0)), (tracks - 1) - (moving.map(\.track).max() ?? 0))
+        var check = self
+        check.clips = clips.filter { !ids.contains($0.id) }
+        for var c in moving {
+            c.start = max(0, c.start + safeDT)
+            c.track += safeTrack
+            guard check.fits(c) else { return false }
+            check.clips.append(c)
+        }
+        clips = check.clips
+        fxClips.removeAll { fxIDs.contains($0.id) }
+        for f in movingFX.sorted(by: { $0.start < $1.start }) { insertFX(f.retimed(start: f.start + safeDT, end: f.end + safeDT)) }
+        captions = Captions.normalized(captions.map { capIDs.contains($0.id) ? $0.retimed(start: $0.start + safeDT, end: $0.end + safeDT) : $0 })
+        return true
+    }
+
     /// Cuts the clip at timeline time `t`; returns the new right-hand piece's id.
     @discardableResult
     mutating func split(_ id: TrackClip.ID, at t: Double) -> TrackClip.ID? {

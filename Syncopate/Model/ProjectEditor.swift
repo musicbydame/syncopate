@@ -12,8 +12,19 @@ final class ProjectEditor {
     let player = AVPlayer()
     private(set) var project = Project()
     var selection: Set<TrackClip.ID> = []
-    var selectedFX: FXClip.ID?
-    var selectedCaption: CaptionLine.ID?
+    var fxSelection: Set<FXClip.ID> = []
+    var captionSelection: Set<CaptionLine.ID> = []
+    /// The single selected FX (inspector target); nil when none or several are selected.
+    var selectedFX: FXClip.ID? {
+        get { fxSelection.count == 1 ? fxSelection.first : nil }
+        set { fxSelection = newValue.map { [$0] } ?? [] }
+    }
+    var selectedCaption: CaptionLine.ID? {
+        get { captionSelection.count == 1 ? captionSelection.first : nil }
+        set { captionSelection = newValue.map { [$0] } ?? [] }
+    }
+    /// Clips + FX + captions selected, for multi-select UI and group moves.
+    var selectionCount: Int { selection.count + fxSelection.count + captionSelection.count }
     private(set) var time = 0.0
     private(set) var isPlaying = false
     private(set) var exportProgress: Double?
@@ -73,8 +84,8 @@ final class ProjectEditor {
     private func pruneSelection() {
         let validClips = Set(project.clips.map(\.id))
         selection = selection.intersection(validClips)
-        if let id = selectedFX, !project.fxClips.contains(where: { $0.id == id }) { selectedFX = nil }
-        if let id = selectedCaption, !project.captions.contains(where: { $0.id == id }) { selectedCaption = nil }
+        fxSelection = fxSelection.intersection(project.fxClips.map(\.id))
+        captionSelection = captionSelection.intersection(project.captions.map(\.id))
     }
 
     // MARK: Edits
@@ -265,18 +276,14 @@ final class ProjectEditor {
     }
 
     func deleteSelected() {
-        if let id = selectedFX {
-            deleteFXClip(id)
-            return
+        guard selectionCount > 0 else { return }
+        let (ids, fxIDs, capIDs) = (selection, fxSelection, captionSelection)
+        change { p in
+            p.clips.removeAll { ids.contains($0.id) }
+            p.fxClips.removeAll { fxIDs.contains($0.id) }
+            p.captions.removeAll { capIDs.contains($0.id) }
         }
-        if let id = selectedCaption {
-            deleteCaption(id)
-            return
-        }
-        guard !selection.isEmpty else { return }
-        let ids = selection
-        change { $0.clips.removeAll { ids.contains($0.id) } }
-        selection = []
+        clearSelection()
     }
 
     func copySelected() {
@@ -292,13 +299,11 @@ final class ProjectEditor {
 
     /// Removes selected clips and closes the gap on each affected track by shifting later clips left.
     func rippleDeleteSelected() {
-        if selectedFX != nil || selectedCaption != nil {
-            deleteSelected()
-            return
-        }
-        guard !selection.isEmpty else { return }
-        let ids = selection
+        guard !selection.isEmpty else { return deleteSelected() }
+        let (ids, fxIDs, capIDs) = (selection, fxSelection, captionSelection)
         change { p in
+            p.fxClips.removeAll { fxIDs.contains($0.id) }
+            p.captions.removeAll { capIDs.contains($0.id) }
             let removed = p.clips.filter { ids.contains($0.id) }
             p.clips.removeAll { ids.contains($0.id) }
             // Group removed spans by track and pull later clips on that track left.
@@ -311,7 +316,7 @@ final class ProjectEditor {
                 }
             }
         }
-        selection = []
+        clearSelection()
     }
 
     func toggleMuteSelected() {
@@ -551,35 +556,11 @@ final class ProjectEditor {
         selection = dupIDs
     }
 
-    /// Moves all selected clips together by `(dt, dTrack)` if none collide with unselected clips.
+    /// Moves all selected clips, FX and captions together by `(dt, dTrack)` if no clip collides with an unselected one.
     func moveSelected(by dt: Double, trackDelta: Int) {
-        guard !selection.isEmpty else { return }
-        let ids = selection
-        change { p in
-            let moving = p.clips.filter { ids.contains($0.id) }
-            guard !moving.isEmpty else { return }
-            let stay = p.clips.filter { !ids.contains($0.id) }
-            // Clamp deltas uniformly across the group so relative spacing and track offsets stay intact.
-            let minStart = moving.map(\.start).min() ?? 0
-            let minTrack = moving.map(\.track).min() ?? 0
-            let maxTrack = moving.map(\.track).max() ?? 0
-            let safeDT = max(dt, -minStart)
-            let safeTrack = min(max(trackDelta, -minTrack), (p.tracks - 1) - maxTrack)
-            var moved: [TrackClip] = []
-            for var c in moving {
-                c.start = max(0, c.start + safeDT)
-                c.track = c.track + safeTrack
-                moved.append(c)
-            }
-            // Verify no overlap with stationary clips or among moved clips.
-            var check = p
-            check.clips = stay
-            for c in moved {
-                guard check.fits(c) else { return }
-                check.clips.append(c)
-            }
-            p.clips = check.clips
-        }
+        guard selectionCount > 0 else { return }
+        let (ids, fxIDs, capIDs) = (selection, fxSelection, captionSelection)
+        change { $0.moveGroup(clips: ids, fx: fxIDs, captions: capIDs, by: dt, trackDelta: trackDelta) }
     }
 
     func addTrack() { change { $0.tracks += 1 } }
@@ -650,7 +631,7 @@ final class ProjectEditor {
 
     func deleteCaption(_ id: CaptionLine.ID) {
         change { $0.captions.removeAll { $0.id == id } }
-        if selectedCaption == id { selectedCaption = nil }
+        captionSelection.remove(id)
     }
 
     // MARK: Timed FX
@@ -676,7 +657,7 @@ final class ProjectEditor {
 
     func deleteFXClip(_ id: FXClip.ID) {
         change { $0.fxClips.removeAll { $0.id == id } }
-        if selectedFX == id { selectedFX = nil }
+        fxSelection.remove(id)
     }
 
     @discardableResult

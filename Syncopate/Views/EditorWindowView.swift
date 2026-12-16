@@ -594,17 +594,8 @@ private struct EditorTimeline: View {
                                         AppRouter.clearTextFocus()
                                         editor.seek(Double($0.location.x / zoom))
                                     })
-                                Rectangle().fill(Theme.surface3).frame(width: width, height: capH)
-                                    .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
-                                    .contentShape(Rectangle())
-                                    .onTapGesture(coordinateSpace: .local) { loc in
-                                        AppRouter.clearTextFocus()
-                                        editor.clearSelection()
-                                        editor.seek(Double(loc.x / zoom))
-                                    }
-                                ForEach((0..<fxCount).reversed(), id: \.self) { t in
-                                    Rectangle().fill(t % 2 == 0 ? Theme.surface3 : Theme.surface)
-                                        .frame(width: width, height: fxH)
+                                VStack(spacing: 0) {
+                                    Rectangle().fill(Theme.surface3).frame(width: width, height: capH)
                                         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
                                         .contentShape(Rectangle())
                                         .onTapGesture(coordinateSpace: .local) { loc in
@@ -612,16 +603,27 @@ private struct EditorTimeline: View {
                                             editor.clearSelection()
                                             editor.seek(Double(loc.x / zoom))
                                         }
-                                        .dropDestination(for: String.self) { items, loc in
-                                            guard let raw = items.first, let fx = FX.fromDragPayload(raw) else { return false }
-                                            editor.addFXClip(fx, at: Double(loc.x / zoom), track: t)
-                                            return true
-                                        }
+                                    ForEach((0..<fxCount).reversed(), id: \.self) { t in
+                                        Rectangle().fill(t % 2 == 0 ? Theme.surface3 : Theme.surface)
+                                            .frame(width: width, height: fxH)
+                                            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+                                            .contentShape(Rectangle())
+                                            .onTapGesture(coordinateSpace: .local) { loc in
+                                                AppRouter.clearTextFocus()
+                                                editor.clearSelection()
+                                                editor.seek(Double(loc.x / zoom))
+                                            }
+                                            .dropDestination(for: String.self) { items, loc in
+                                                guard let raw = items.first, let fx = FX.fromDragPayload(raw) else { return false }
+                                                editor.addFXClip(fx, at: Double(loc.x / zoom), track: t)
+                                                return true
+                                            }
+                                    }
+                                    VStack(spacing: 0) {
+                                        ForEach((0..<p.tracks).reversed(), id: \.self) { t in lane(t, width: width, zoom: zoom) }
+                                    }
                                 }
-                                VStack(spacing: 0) {
-                                    ForEach((0..<p.tracks).reversed(), id: \.self) { t in lane(t, width: width, zoom: zoom) }
-                                }
-                                .simultaneousGesture(marqueeGesture(zoom: zoom, fxTotalH: fxTotalH))
+                                .simultaneousGesture(marqueeGesture(zoom: zoom))
                             }
                             .overlay(alignment: .topLeading) {
                                 // Subtle vertical time grid lines under the clips.
@@ -632,10 +634,10 @@ private struct EditorTimeline: View {
                             }
 
                             ForEach(p.captions) { line in
-                                CaptionChip(line: line, zoom: zoom, height: capH - 8).offset(y: rulerH + 4)
+                                CaptionChip(line: line, zoom: zoom, height: capH - 8, groupDrag: $groupDrag).offset(y: rulerH + 4)
                             }
                             ForEach(p.fxClips) { item in
-                                EditorFXChip(item: item, zoom: zoom, fxH: fxH, fxY: fxY)
+                                EditorFXChip(item: item, zoom: zoom, fxH: fxH, fxY: fxY, groupDrag: $groupDrag)
                             }
                             ForEach(p.clips) { c in
                                 ClipBlock(clip: c, zoom: zoom, laneH: laneH, y: y, groupDrag: $groupDrag)
@@ -678,10 +680,12 @@ private struct EditorTimeline: View {
                 .help("Split at playhead (⌘K)")
             Rectangle().fill(Theme.line2).frame(width: 1, height: 16)
 
-            if !editor.selection.isEmpty {
-                GlassChip("\(editor.selection.count) selected", tone: .violet)
-                EditorButton(title: "Copy") { editor.copySelected() }.help("Copy (⌘C)")
-                EditorButton(title: "Duplicate") { editor.duplicateSelected() }.help("Duplicate (⌘D)")
+            if !editor.selection.isEmpty || editor.selectionCount > 1 {
+                GlassChip("\(editor.selectionCount) selected", tone: .violet)
+                if !editor.selection.isEmpty {
+                    EditorButton(title: "Copy") { editor.copySelected() }.help("Copy clips (⌘C)")
+                    EditorButton(title: "Duplicate") { editor.duplicateSelected() }.help("Duplicate clips (⌘D)")
+                }
                 EditorButton(title: "Delete", warning: true) { editor.deleteSelected() }.help("Delete (⌫)")
             } else if let fx = editor.selectedFXClip {
                 GlassChip("FX\(fx.track + 1) · \(fx.fx.title)", tone: .amber)
@@ -762,27 +766,28 @@ private struct EditorTimeline: View {
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
-    private func marqueeGesture(zoom: CGFloat, fxTotalH: CGFloat) -> some Gesture {
+    private func marqueeGesture(zoom: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { v in
                 if marqueeStart == nil { AppRouter.clearTextFocus() }
-                // Gesture coordinates are local to the tracks box (starts at y = rulerH + capH + fxTotalH).
-                let topY = rulerH + capH + fxTotalH
-                let start = CGPoint(x: v.startLocation.x, y: v.startLocation.y + topY)
-                let cur = CGPoint(x: max(0, v.location.x), y: max(topY, v.location.y + topY))
+                // Gesture coordinates are local to the lanes box, which starts under the ruler.
+                let start = CGPoint(x: v.startLocation.x, y: v.startLocation.y + rulerH)
+                let cur = CGPoint(x: max(0, v.location.x), y: max(rulerH, v.location.y + rulerH))
                 marqueeStart = start
                 marqueeEnd = cur
                 let box = CGRect(x: min(start.x, cur.x), y: min(start.y, cur.y),
                                  width: abs(cur.x - start.x), height: abs(cur.y - start.y))
-                var hit: Set<TrackClip.ID> = []
-                for c in editor.project.clips {
-                    let frame = CGRect(x: CGFloat(c.start) * zoom, y: y(c.track) + 5,
-                                       width: max(10, CGFloat(c.length) * zoom), height: laneH - 10)
-                    if box.intersects(frame) { hit.insert(c.id) }
-                }
-                editor.selectedFX = nil
-                editor.selectedCaption = nil
-                editor.selection = hit
+                // Frames mirror ClipBlock / EditorFXChip / CaptionChip layout.
+                let p = editor.project
+                editor.selection = Set(p.clips.filter {
+                    box.intersects(CGRect(x: CGFloat($0.start) * zoom, y: y($0.track) + 5, width: max(10, CGFloat($0.length) * zoom), height: laneH - 10))
+                }.map(\.id))
+                editor.fxSelection = Set(p.fxClips.filter {
+                    box.intersects(CGRect(x: CGFloat($0.start) * zoom, y: fxY($0.track) + 4, width: max(20, CGFloat($0.duration) * zoom), height: fxH - 8))
+                }.map(\.id))
+                editor.captionSelection = Set(p.captions.filter {
+                    box.intersects(CGRect(x: CGFloat($0.start) * zoom, y: rulerH + 4, width: max(10, CGFloat($0.end - $0.start) * zoom), height: capH - 8))
+                }.map(\.id))
             }
             .onEnded { _ in
                 marqueeStart = nil
@@ -852,18 +857,20 @@ private struct CaptionChip: View {
     var line: CaptionLine
     var zoom: CGFloat
     var height: CGFloat
+    @Binding var groupDrag: (dx: CGFloat, dTrack: Int)
     @State private var dx: CGFloat = 0
 
     var body: some View {
         let live = editor.time >= line.start && editor.time < line.end
-        let selected = editor.selectedCaption == line.id
+        let selected = editor.captionSelection.contains(line.id)
+        let groupDX = selected ? groupDrag.dx : 0
         Text(line.text).font(Theme.Fonts.body(10.5)).foregroundStyle(Theme.slate).lineLimit(1)
             .padding(.horizontal, 4)
             .frame(width: max(10, CGFloat(line.end - line.start) * zoom), height: height, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 2).fill(selected ? Theme.accent.opacity(0.45) : (live ? Theme.accent.opacity(0.35) : Theme.accentTint)))
             .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.accent.opacity(selected ? 1 : 0.45), lineWidth: selected ? 1.5 : 1))
             .clipShape(RoundedRectangle(cornerRadius: 2))
-            .offset(x: CGFloat(line.start) * zoom + dx)
+            .offset(x: max(0, CGFloat(line.start) * zoom + dx + groupDX))
             .onTapGesture {
                 AppRouter.clearTextFocus()
                 editor.selectCaption(line.id)
@@ -871,10 +878,16 @@ private struct CaptionChip: View {
             }
             .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("editorTimeline"))
                 .onChanged {
-                    editor.selectCaption(line.id)
+                    if !editor.captionSelection.contains(line.id) { editor.selectCaption(line.id) }
+                    if editor.selectionCount > 1 { groupDrag = ($0.translation.width, 0); return }
                     dx = max($0.translation.width, -CGFloat(line.start) * zoom)
                 }
                 .onEnded { _ in
+                    if groupDrag.dx != 0 {
+                        let dt = Double(groupDrag.dx / zoom)
+                        groupDrag = (0, 0)
+                        return editor.moveSelected(by: dt, trackDelta: 0)
+                    }
                     let shift = Double(dx / zoom)
                     dx = 0
                     editor.editCaption(line.id) { $0.retimed(start: $0.start + shift, end: $0.end + shift) }
@@ -894,6 +907,7 @@ private struct EditorFXChip: View {
     var zoom: CGFloat
     var fxH: CGFloat
     var fxY: (Int) -> CGFloat
+    @Binding var groupDrag: (dx: CGFloat, dTrack: Int)
     @State private var ghost: FXClip?
 
     private enum Part { case left, body, right }
@@ -901,7 +915,8 @@ private struct EditorFXChip: View {
     var body: some View {
         let f = ghost ?? item
         let live = editor.time >= f.start && editor.time < f.end
-        let selected = editor.selectedFX == item.id
+        let selected = editor.fxSelection.contains(item.id)
+        let groupDX = selected ? groupDrag.dx : 0
         let shownY = fxY(min(f.track, max(0, editor.project.fxTrackCount - 1))) + 4
         HStack(spacing: 0) {
             edge(.left)
@@ -926,7 +941,7 @@ private struct EditorFXChip: View {
         .background(RoundedRectangle(cornerRadius: 2).fill(Theme.amber.opacity(selected ? 0.58 : (live ? 0.45 : 0.28))))
         .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(selected ? Theme.slate : Theme.amber.opacity(live ? 1 : 0.7), lineWidth: selected ? 1.5 : 1))
         .clipShape(RoundedRectangle(cornerRadius: 2))
-        .offset(x: CGFloat(f.start) * zoom, y: shownY)
+        .offset(x: max(0, CGFloat(f.start) * zoom + groupDX), y: shownY)
         .contextMenu {
             Button("Duplicate") { editor.duplicateFXClip(item.id) }
             Divider()
@@ -950,7 +965,8 @@ private struct EditorFXChip: View {
         DragGesture(minimumDistance: 2, coordinateSpace: .named("editorTimeline"))
             .onChanged { v in
                 if ghost == nil { AppRouter.clearTextFocus() }
-                if editor.selectedFX != item.id { editor.selectFX(item.id) }
+                if !editor.fxSelection.contains(item.id) { editor.selectFX(item.id) }
+                if part == .body, editor.selectionCount > 1 { groupDrag = (v.translation.width, 0); return }
                 let dt = Double(v.translation.width / zoom)
                 switch part {
                 case .body:
@@ -968,6 +984,11 @@ private struct EditorFXChip: View {
                 }
             }
             .onEnded { _ in
+                if part == .body, groupDrag.dx != 0 {
+                    let dt = Double(groupDrag.dx / zoom)
+                    groupDrag = (0, 0)
+                    return editor.moveSelected(by: dt, trackDelta: 0)
+                }
                 if let g = ghost { editor.updateFXClip(item.id) { $0 = g } }
                 ghost = nil
             }
@@ -1000,7 +1021,7 @@ private struct ClipBlock: View {
     var body: some View {
         let c = ghost ?? clip
         let selected = editor.selection.contains(clip.id)
-        let isGroupMoving = selected && editor.selection.count > 1 && (groupDrag.dx != 0 || groupDrag.dTrack != 0)
+        let isGroupMoving = selected && editor.selectionCount > 1 && (groupDrag.dx != 0 || groupDrag.dTrack != 0)
         let tint = clipTint(clip)
         let offline = editor.missing.contains(clip.path)
         let shownTrack = isGroupMoving ? min(max(0, c.track + groupDrag.dTrack), editor.project.tracks - 1) : c.track
@@ -1139,7 +1160,7 @@ private struct ClipBlock: View {
                 if ghost == nil { AppRouter.clearTextFocus() }
                 if !editor.selection.contains(clip.id) { editor.select(clip.id) }
                 // Multi-clip group drag on body: move all selected clips together.
-                if part == .body, editor.selection.count > 1 {
+                if part == .body, editor.selectionCount > 1 {
                     let dTrack = -Int((v.translation.height / laneH).rounded())
                     groupDrag = (v.translation.width, dTrack)
                     return
@@ -1179,7 +1200,7 @@ private struct ClipBlock: View {
                 ghost = g
             }
             .onEnded { _ in
-                if part == .body, editor.selection.count > 1 {
+                if part == .body, editor.selectionCount > 1 {
                     let dt = Double(groupDrag.dx / zoom)
                     let dTrack = groupDrag.dTrack
                     groupDrag = (0, 0)
