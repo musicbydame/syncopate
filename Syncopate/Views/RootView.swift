@@ -10,12 +10,14 @@ struct RootView: View {
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
     @Environment(ProjectEditor.self) private var editor
+    @Environment(AgentSession.self) private var agentSession
     @AppStorage(Prefs.watchFolder) private var watchFolder = Prefs.defaultWatchFolder
     @AppStorage(Prefs.cineWorkspace) private var workspace = ""
     @AppStorage(Prefs.agentCLI) private var agentCLI = false
     @AppStorage("mediaRailOpen") private var railOpen = true
     @AppStorage("inspectorOpen") private var inspectorOpen = true
     @State private var dropping = false
+    @State private var confirmExternalRoughCut = false
 
     private var modeBinding: Binding<Mode> {
         Binding(get: { router.mode }, set: { router.mode = $0 })
@@ -58,9 +60,24 @@ struct RootView: View {
             return true
         } isTargeted: { t in withAnimation(Theme.Motion.micro) { dropping = t } }
         .onOpenURL { url in
-            guard agentCLI, url.absoluteString == "syncopate://auto-editor/rough-cut" else { return }
+            guard agentCLI,
+                  let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  comps.scheme?.lowercased() == "syncopate",
+                  comps.host?.lowercased() == "auto-editor",
+                  comps.path == "/rough-cut" else { return }
+            let token = comps.queryItems?.first(where: { $0.name == "token" })?.value
             router.mode = .autoEditor
-            buildCut()
+            if token == agentSession.urlToken {
+                buildCut()
+            } else {
+                confirmExternalRoughCut = true
+            }
+        }
+        .alert("Run Auto Editor rough cut?", isPresented: $confirmExternalRoughCut) {
+            Button("Build Rough Cut") { buildCut() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Another app opened syncopate://auto-editor/rough-cut without this session’s token. Continue appending clips from raws/ to the current Editor project?")
         }
         .task { queue.watch(watchFolder) }
         .onChange(of: watchFolder) { _, path in queue.watch(path) }

@@ -293,7 +293,7 @@ struct AgentCLIControls: View {
                         refresh()
                     }
                 }
-                Text("open -b com.syncopate.app syncopate://auto-editor/rough-cut")
+                Text("open -b com.syncopate.app '\(session.roughCutURL)'")
                     .font(Theme.Fonts.mono(12)).textSelection(.enabled)
                 if let error { error }
             }
@@ -308,7 +308,8 @@ struct AgentCLIControls: View {
 
     private func refresh() {
         let paths = (ProcessInfo.processInfo.environment["PATH"] ?? "").components(separatedBy: ":")
-        let dirs = paths + [Prefs.home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+        // Prefer fixed Homebrew/system dirs before writable user/PATH dirs to prevent binary hijacking.
+        let dirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", Prefs.home + "/.local/bin"] + paths
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
         let siblings = (try? fm.contentsOfDirectory(at: home, includingPropertiesForKeys: nil)) ?? []
@@ -339,25 +340,43 @@ struct AgentCLIControls: View {
 
     private func send(_ url: URL, config: String? = nil) {
         var directory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: workspace, isDirectory: &directory), directory.boolValue else {
-            error = ErrorFix("No Cine3 workspace.", fix: "Choose folder…") {
-                if let p = NSOpenPanel.folder(at: workspace) { workspace = p; error = nil }
+        let resolved = URL(fileURLWithPath: workspace).resolvingSymlinksInPath().standardizedFileURL.path
+        let homeResolved = URL(fileURLWithPath: Prefs.home).resolvingSymlinksInPath().standardizedFileURL.path
+        guard resolved != "/", resolved != homeResolved,
+              FileManager.default.fileExists(atPath: resolved, isDirectory: &directory), directory.boolValue else {
+            error = ErrorFix("Choose a dedicated Cine3 workspace folder (not / or Home).", fix: "Choose folder…") {
+                if let p = NSOpenPanel.folder(at: workspace.isEmpty ? Prefs.home : workspace) { workspace = p; error = nil }
             }
             return
         }
         error = nil
-        session.start(url, prompt: prompt, workspace: workspace, config: config)
+        session.start(url, prompt: prompt, workspace: resolved, config: config)
     }
 }
 
 @MainActor @Observable
 final class AgentSession {
+    let urlToken = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+    var roughCutURL: String { "syncopate://auto-editor/rough-cut?token=\(urlToken)" }
+
     private var process: Process?
+    private var activePipe: Pipe?
+    @ObservationIgnored private var terminateObserver: Any?
     var running: Bool { process != nil }
     private(set) var output = ""
 
+    init() {
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stop() }
+        }
+    }
+
     func stop() {
         if let process, process.isRunning { process.terminate() }
+        try? activePipe?.fileHandleForReading.close()
+        activePipe = nil
     }
 
     func start(_ url: URL, prompt: String, workspace: String, config: String?) {
@@ -375,9 +394,9 @@ final class AgentSession {
         default: task.arguments = [input]
         }
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = [url.deletingLastPathComponent().path, Prefs.home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
+        env["PATH"] = [url.deletingLastPathComponent().path, "/opt/homebrew/bin", "/usr/local/bin", Prefs.home + "/.local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
         if let config { env["CLAUDE_CONFIG_DIR"] = config }
-        env["SYNCOPATE_ROUGH_CUT_URL"] = "syncopate://auto-editor/rough-cut"
+        env["SYNCOPATE_ROUGH_CUT_URL"] = roughCutURL
         task.environment = env
         let pipe = Pipe()
         task.standardInput = FileHandle.nullDevice
@@ -386,26 +405,33 @@ final class AgentSession {
         do {
             try task.run()
             process = task
+            activePipe = pipe
             output = "Running " + url.lastPathComponent + "…"
-            Task {
-                let result = await Task.detached {
-                    var tail = Data()
-                    let reader = pipe.fileHandleForReading
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                var tail = Data()
+                var readError: Error?
+                let reader = pipe.fileHandleForReading
+                do {
                     while let chunk = try reader.read(upToCount: 16384), !chunk.isEmpty {
                         tail.append(chunk)
                         if tail.count > 65536 { tail.removeFirst(tail.count - 65536) }
                     }
-                    task.waitUntilExit()
-                    return String(decoding: tail, as: UTF8.self)
-                }.result
-                switch result {
-                case .success(let text):
-                    output = (task.terminationStatus == 0 ? "" : "Exit \(task.terminationStatus)\n") + (text.isEmpty ? "Finished." : text)
-                case .failure(let error):
-                    stop()
-                    output = error.localizedDescription
+                } catch {
+                    readError = error
                 }
-                process = nil
+                task.waitUntilExit()
+                let status = task.terminationStatus
+                let text = String(decoding: tail, as: UTF8.self)
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if let readError, status != 0 {
+                        self.output = readError.localizedDescription
+                    } else {
+                        self.output = (status == 0 ? "" : "Exit \(status)\n") + (text.isEmpty ? "Finished." : text)
+                    }
+                    self.activePipe = nil
+                    self.process = nil
+                }
             }
         } catch { output = error.localizedDescription }
     }

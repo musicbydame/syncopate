@@ -185,10 +185,20 @@ final class ProjectEditor {
         cutFailed = true
         defer { buildingCut = false }
         do {
+            let rootResolved = workspace.resolvingSymlinksInPath().standardizedFileURL
+            let rawsResolved = rootResolved.appendingPathComponent("raws").resolvingSymlinksInPath().standardizedFileURL
+            let prefix = rootResolved.path.hasSuffix("/") ? rootResolved.path : rootResolved.path + "/"
+            guard rawsResolved.path.hasPrefix(prefix) else {
+                cutStatus = "raws/ must live inside the selected workspace."
+                return
+            }
             let files = try FileManager.default.contentsOfDirectory(
-                at: workspace.appendingPathComponent("raws"), includingPropertiesForKeys: nil,
+                at: rawsResolved, includingPropertiesForKeys: nil,
                 options: [.skipsHiddenFiles])
-            let videos = files.filter { DropQueue.videoExtensions.contains($0.pathExtension.lowercased()) }
+            let videos = files.filter { url in
+                DropQueue.videoExtensions.contains(url.pathExtension.lowercased())
+                    && url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(prefix)
+            }
                 .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             var shots: [TrackClip] = []
             for url in videos {
