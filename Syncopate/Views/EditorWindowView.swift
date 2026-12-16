@@ -31,34 +31,6 @@ struct EditorWindowView: View {
                 EditorTimeline()
             }, defaultHeight: 302)
         }
-        .background(shortcuts)
-    }
-
-    private var shortcuts: some View {
-        ZStack {
-            key("i", .command) { editor.importFiles() }
-            key(.space) { editor.toggle() }
-            key(.delete) { editor.deleteSelected() }
-            key(.delete, .shift) { editor.rippleDeleteSelected() }
-            key("e", .shift) { editor.toggleEnabledSelected() }
-            key(.escape) { editor.selection = [] }
-            key("k", .command) { editor.splitAtPlayhead() }
-            key("x", .command) { editor.cutSelected() }
-            key("c", .command) { editor.copySelected() }
-            key("v", .command) { editor.paste() }
-            key("d", .command) { editor.duplicateSelected() }
-            key("a", .command) { editor.selectAll() }
-            key(.leftArrow) { editor.stepFrame(-1) }
-            key(.rightArrow) { editor.stepFrame(1) }
-            key("z", .command) { editor.undo() }
-            key("z", [.command, .shift]) { editor.redo() }
-        }
-        .opacity(0)
-        .allowsHitTesting(false)
-    }
-
-    private func key(_ k: KeyEquivalent, _ mods: EventModifiers = [], action: @escaping () -> Void) -> some View {
-        Button("", action: action).keyboardShortcut(k, modifiers: mods).disabled(editor.typing)
     }
 }
 
@@ -156,7 +128,10 @@ private struct EditorStage: View {
                 .accessibilityLabel("Preview")
                 .accessibilityAddTraits(.updatesFrequently)
                 .aspectRatio(canvas.width / canvas.height, contentMode: .fit)
-                .onTapGesture { editor.toggle() }
+                .onTapGesture {
+                    AppRouter.clearTextFocus()
+                    editor.toggle()
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(spacing: 14) {
@@ -617,11 +592,15 @@ private struct EditorTimeline: View {
                                     .frame(width: width, height: rulerH)
                                     .background(Theme.surface2)
                                     .contentShape(Rectangle())
-                                    .gesture(DragGesture(minimumDistance: 0).onChanged { editor.seek(Double($0.location.x / zoom)) })
+                                    .gesture(DragGesture(minimumDistance: 0).onChanged {
+                                        AppRouter.clearTextFocus()
+                                        editor.seek(Double($0.location.x / zoom))
+                                    })
                                 Rectangle().fill(Theme.surface3).frame(width: width, height: capH)
                                     .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
                                     .contentShape(Rectangle())
                                     .onTapGesture(coordinateSpace: .local) { loc in
+                                        AppRouter.clearTextFocus()
                                         editor.clearSelection()
                                         editor.seek(Double(loc.x / zoom))
                                     }
@@ -631,6 +610,7 @@ private struct EditorTimeline: View {
                                         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
                                         .contentShape(Rectangle())
                                         .onTapGesture(coordinateSpace: .local) { loc in
+                                            AppRouter.clearTextFocus()
                                             editor.clearSelection()
                                             editor.seek(Double(loc.x / zoom))
                                         }
@@ -890,6 +870,7 @@ private struct CaptionChip: View {
             .clipShape(RoundedRectangle(cornerRadius: 2))
             .offset(x: CGFloat(line.start) * zoom + dx)
             .onTapGesture {
+                AppRouter.clearTextFocus()
                 editor.selectCaption(line.id)
                 editor.seek(line.start)
             }
@@ -940,6 +921,7 @@ private struct EditorFXChip: View {
             .contentShape(Rectangle())
             .highPriorityGesture(drag(.body))
             .onTapGesture {
+                AppRouter.clearTextFocus()
                 editor.selectFX(item.id)
                 editor.seek(f.start)
             }
@@ -1068,6 +1050,7 @@ private struct ClipBlock: View {
         .opacity(!clip.enabled ? 0.35 : (ghost == nil && !isGroupMoving ? 1 : 0.85))
         .offset(x: shownX, y: y(shownTrack) + 5)
         .onTapGesture {
+            AppRouter.clearTextFocus()
             let flags = NSEvent.modifierFlags
             editor.select(clip.id, toggle: flags.contains(.command) || flags.contains(.shift))
         }

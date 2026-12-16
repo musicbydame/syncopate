@@ -1,5 +1,220 @@
+import AppKit
 import Sparkle
 import SwiftUI
+
+/// Shared active workspace mode + window-level Premiere-style keyboard shortcut monitor.
+@MainActor @Observable
+final class AppRouter {
+    var mode: RootView.Mode = .sync
+    @ObservationIgnored private var monitor: Any?
+
+    static func isEditingText(in window: NSWindow? = NSApp.keyWindow) -> Bool {
+        guard let fr = window?.firstResponder else { return false }
+        return fr is NSTextView || fr is NSText
+    }
+
+    static func clearTextFocus(in window: NSWindow? = NSApp.keyWindow) {
+        guard let window, isEditingText(in: window) else { return }
+        window.makeFirstResponder(nil)
+    }
+
+    func installKeyboardMonitor(queue: DropQueue, playback: Playback, editor: ProjectEditor) {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak queue, weak playback, weak editor] event in
+            guard let self, let queue, let playback, let editor else { return event }
+            return self.handleKeyDown(event, queue: queue, playback: playback, editor: editor)
+        }
+    }
+
+    private func handleKeyDown(_ event: NSEvent, queue: DropQueue, playback: Playback, editor: ProjectEditor) -> NSEvent? {
+        guard NSApp.modalWindow == nil, let window = event.window, window.attachedSheet == nil else { return event }
+        let isPhone = window.title == "Phone Check"
+        let isMain = window.title == "Syncopate"
+        guard isMain || isPhone else { return event }
+
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let keyCode = event.keyCode
+        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+
+        // Escape exits any active text field cleanly so typing never traps Space/Delete.
+        if Self.isEditingText(in: window) {
+            if keyCode == 53 && mods.isEmpty {
+                window.makeFirstResponder(nil)
+                playback.typing = false
+                editor.typing = false
+                return nil
+            }
+            return event
+        }
+
+        // Phone Check pop-out window: transport + producer shortcuts.
+        if isPhone {
+            return handleSyncKey(keyCode: keyCode, chars: chars, mods: mods, isRepeat: event.isARepeat,
+                                 queue: queue, playback: playback, allowTimelineDelete: false) ? nil : event
+        }
+
+        switch mode {
+        case .sync:
+            return handleSyncKey(keyCode: keyCode, chars: chars, mods: mods, isRepeat: event.isARepeat,
+                                 queue: queue, playback: playback, allowTimelineDelete: true) ? nil : event
+        case .editor:
+            return handleEditorKey(keyCode: keyCode, chars: chars, mods: mods, isRepeat: event.isARepeat,
+                                   editor: editor) ? nil : event
+        case .autoEditor:
+            return event
+        }
+    }
+
+    private func handleSyncKey(keyCode: UInt16, chars: String, mods: NSEvent.ModifierFlags, isRepeat: Bool,
+                               queue: DropQueue, playback: Playback, allowTimelineDelete: Bool) -> Bool {
+        if mods == .command, chars == "o", !isRepeat {
+            queue.pickFiles()
+            return true
+        }
+        guard queue.selected != nil else { return false }
+
+        switch (keyCode, chars, mods) {
+        case (49, _, []): // Space
+            if !isRepeat { playback.toggle() }
+            return true
+        case (_, "j", []):
+            if !isRepeat { playback.shuttle(-1) }
+            return true
+        case (_, "k", []):
+            if !isRepeat { playback.shuttle(0) }
+            return true
+        case (_, "l", []):
+            if !isRepeat { playback.shuttle(1) }
+            return true
+        case (_, "h", []):
+            if !isRepeat { playback.toggleLoop() }
+            return true
+        case (_, "b", []):
+            if !isRepeat { playback.jumpToDrop() }
+            return true
+        case (_, "m", []):
+            if !isRepeat { playback.toggleMonitor() }
+            return true
+        case (_, "f", []):
+            if !isRepeat { playback.toggleFX() }
+            return true
+        case (_, "i", []):
+            if !isRepeat, let clip = queue.selected {
+                let t = min(playback.time, clip.trimOut - 0.5)
+                queue.updateEdit(clip.id) { $0.trimIn = max(0, t) }
+            }
+            return true
+        case (_, "o", []):
+            if !isRepeat, let clip = queue.selected, let duration = clip.duration {
+                let t = max(playback.time, clip.edit.trimIn + 0.5)
+                queue.updateEdit(clip.id) { $0.trimOut = min(duration, t) }
+            }
+            return true
+        case (123, _, []): // Left arrow
+            playback.stepFrame(-1)
+            return true
+        case (124, _, []): // Right arrow
+            playback.stepFrame(1)
+            return true
+        case (123, _, .shift):
+            playback.stepBeat(-1)
+            return true
+        case (124, _, .shift):
+            playback.stepBeat(1)
+            return true
+        case (115, _, []): // Home
+            playback.seek(playback.trimIn)
+            return true
+        case (119, _, []): // End
+            playback.seek(playback.trimOut)
+            return true
+        case (51, _, []), (117, _, []): // Backspace / Forward Delete
+            guard allowTimelineDelete else { return false }
+            if !isRepeat { queue.deleteSelectedTimelineItem() }
+            return true
+        case (53, _, []): // Escape
+            guard allowTimelineDelete else { return false }
+            queue.clearTimelineSelection()
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func handleEditorKey(keyCode: UInt16, chars: String, mods: NSEvent.ModifierFlags, isRepeat: Bool,
+                                 editor: ProjectEditor) -> Bool {
+        switch (keyCode, chars, mods) {
+        case (49, _, []): // Space
+            if !isRepeat { editor.toggle() }
+            return true
+        case (_, "j", []):
+            if !isRepeat { editor.shuttle(-1) }
+            return true
+        case (_, "k", []):
+            if !isRepeat { editor.shuttle(0) }
+            return true
+        case (_, "l", []):
+            if !isRepeat { editor.shuttle(1) }
+            return true
+        case (51, _, []), (117, _, []): // Backspace / Forward Delete
+            if !isRepeat { editor.deleteSelected() }
+            return true
+        case (51, _, .shift), (117, _, .shift): // Shift + Delete (Ripple Delete)
+            if !isRepeat { editor.rippleDeleteSelected() }
+            return true
+        case (123, _, []): // Left arrow
+            editor.stepFrame(-1)
+            return true
+        case (124, _, []): // Right arrow
+            editor.stepFrame(1)
+            return true
+        case (123, _, .shift):
+            editor.stepFrame(-5)
+            return true
+        case (124, _, .shift):
+            editor.stepFrame(5)
+            return true
+        case (115, _, []): // Home
+            editor.seek(0)
+            return true
+        case (119, _, []): // End
+            editor.seek(editor.project.duration)
+            return true
+        case (_, "c", []): // Razor / Split at playhead
+            if !isRepeat { editor.splitAtPlayhead() }
+            return true
+        case (_, "k", .command), (_, "b", .command): // ⌘K / ⌘B Split
+            if !isRepeat { editor.splitAtPlayhead() }
+            return true
+        case (24, _, []), (24, _, .shift), (24, _, .command): // = / + / ⌘= Zoom In
+            editor.zoomIn()
+            return true
+        case (27, _, []), (27, _, .command): // - / ⌘- Zoom Out
+            editor.zoomOut()
+            return true
+        case (_, "z", .shift): // ⇧Z Zoom Fit
+            if !isRepeat { editor.zoomFit() }
+            return true
+        case (_, "e", .shift): // ⇧E Enable / Disable
+            if !isRepeat { editor.toggleEnabledSelected() }
+            return true
+        case (_, "m", .shift): // ⇧M Mute / Unmute
+            if !isRepeat { editor.toggleMuteSelected() }
+            return true
+        case (53, _, []): // Escape
+            editor.clearSelection()
+            return true
+        case (_, "i", .command):
+            if !isRepeat { editor.importFiles() }
+            return true
+        case (_, "d", .command):
+            if !isRepeat { editor.duplicateSelected() }
+            return true
+        default:
+            return false
+        }
+    }
+}
 
 /// Sparkle's documented SwiftUI pattern: the menu item tracks `canCheckForUpdates`.
 @MainActor
@@ -45,6 +260,7 @@ private struct RecentProjectsMenu: View {
 struct SyncopateApp: App {
     // Declared first: stored properties initialize in order, so prefs are imported before DropQueue reads them.
     private let importedLegacy: Void = Prefs.importLegacyDefaults()
+    @State private var router = AppRouter()
     @State private var agentSession = AgentSession()
     @State private var queue = DropQueue()
     @State private var playback = Playback()
@@ -63,13 +279,17 @@ struct SyncopateApp: App {
     var body: some Scene {
         WindowGroup("Syncopate") {
             RootView()
+                .environment(router)
                 .environment(queue)
                 .environment(playback)
                 .environment(editor)
                 .environment(agentSession)
                 .preferredColorScheme(preferred)
                 .frame(minWidth: 1200, minHeight: 780)
-                .onAppear { ScrollActivity.install() }
+                .onAppear {
+                    ScrollActivity.install()
+                    router.installKeyboardMonitor(queue: queue, playback: playback, editor: editor)
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
@@ -77,13 +297,70 @@ struct SyncopateApp: App {
             CommandGroup(after: .appInfo) { CheckForUpdatesView(updater: updaterController.updater) }
             // Replaces New Window: every window shares one editor, so ⌘N means a new project.
             CommandGroup(replacing: .newItem) {
-                Button("New Project") { editor.newProject() }.keyboardShortcut("n")
-                Button("Open Project…") { editor.openPanel() }.keyboardShortcut("o", modifiers: [.command, .shift])
+                Button("New Project") { router.mode = .editor; editor.newProject() }.keyboardShortcut("n")
+                Button("Open Project…") { router.mode = .editor; editor.openPanel() }.keyboardShortcut("o", modifiers: [.command, .shift])
                 RecentProjectsMenu(editor: editor)
             }
             CommandGroup(replacing: .saveItem) {
+                Button("Save") { editor.saveNow() }.keyboardShortcut("s")
                 Button("Save As…") { editor.saveAs() }.keyboardShortcut("s", modifiers: [.command, .shift])
                 Button("Rename…") { editor.saveAs(rename: true) }
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") {
+                    if AppRouter.isEditingText() {
+                        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+                    } else if router.mode == .editor {
+                        editor.undo()
+                    }
+                }.keyboardShortcut("z")
+                Button("Redo") {
+                    if AppRouter.isEditingText() {
+                        NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
+                    } else if router.mode == .editor {
+                        editor.redo()
+                    }
+                }.keyboardShortcut("z", modifiers: [.command, .shift])
+            }
+            CommandGroup(replacing: .pasteboard) {
+                Button("Cut") {
+                    if AppRouter.isEditingText() {
+                        NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
+                    } else if router.mode == .editor {
+                        editor.cutSelected()
+                    }
+                }.keyboardShortcut("x")
+                Button("Copy") {
+                    if AppRouter.isEditingText() {
+                        NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
+                    } else if router.mode == .editor {
+                        editor.copySelected()
+                    }
+                }.keyboardShortcut("c")
+                Button("Paste") {
+                    if AppRouter.isEditingText() {
+                        NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
+                    } else if router.mode == .editor {
+                        editor.paste()
+                    }
+                }.keyboardShortcut("v")
+                Button("Delete") {
+                    if AppRouter.isEditingText() {
+                        NSApp.sendAction(#selector(NSText.delete(_:)), to: nil, from: nil)
+                    } else if router.mode == .editor {
+                        editor.deleteSelected()
+                    } else if router.mode == .sync {
+                        queue.deleteSelectedTimelineItem()
+                    }
+                }
+                Divider()
+                Button("Select All") {
+                    if AppRouter.isEditingText() {
+                        NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil)
+                    } else if router.mode == .editor {
+                        editor.selectAll()
+                    }
+                }.keyboardShortcut("a")
             }
         }
 

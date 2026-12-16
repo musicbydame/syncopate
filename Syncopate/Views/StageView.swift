@@ -26,7 +26,7 @@ struct StageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .editorPanel()
-        .background { shortcuts }
+        .animation(Theme.Motion.short, value: playback.looping)
     }
 
     private var transport: some View {
@@ -77,7 +77,7 @@ struct StageView: View {
             .accessibilityValue("\(Timecode.smpte(clip == nil ? nil : playback.time, fps: clip?.fps)) of \(Timecode.smpte(clip?.duration, fps: clip?.fps))")
             Spacer()
             HStack(spacing: 8) {
-                toggle("repeat", "Loop hook (L)", playback.looping, playback.toggleLoop)
+                toggle("repeat", "Loop hook (H)", playback.looping, playback.toggleLoop)
                 toggle("mic", "Camera audio (M)", playback.monitor == .camera, playback.toggleMonitor)
                 toggle("wand.and.stars", "Bypass FX (F)", playback.fxBypass, playback.toggleFX)
             }
@@ -102,28 +102,5 @@ struct StageView: View {
         .accessibilityLabel(label)
         .accessibilityValue(on ? "On" : "Off")
         .animation(Theme.Motion.micro, value: on)
-    }
-
-    /// Window-wide producer shortcuts (no visible chrome).
-    private var shortcuts: some View {
-        ZStack {
-            Button("") { queue.pickFiles() }.keyboardShortcut("o", modifiers: .command)
-            key(.space) { playback.toggle() }
-            key("l") { playback.toggleLoop() }
-            key("b") { playback.jumpToDrop() }
-            key("m") { playback.toggleMonitor() }
-            key("f") { playback.toggleFX() }
-            key(.leftArrow) { playback.stepFrame(-1) }
-            key(.rightArrow) { playback.stepFrame(1) }
-            key(.leftArrow, .shift) { playback.stepBeat(-1) }
-            key(.rightArrow, .shift) { playback.stepBeat(1) }
-        }
-        .opacity(0)
-        .allowsHitTesting(false)
-        .animation(Theme.Motion.short, value: playback.looping)
-    }
-
-    private func key(_ k: KeyEquivalent, _ mods: EventModifiers = [], action: @escaping () -> Void) -> some View {
-        Button("", action: action).keyboardShortcut(k, modifiers: mods).disabled(queue.selected == nil || playback.typing)
     }
 }

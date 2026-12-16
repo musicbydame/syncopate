@@ -721,13 +721,46 @@ final class ProjectEditor {
         player.play()
     }
 
+    /// Premiere-style J / K / L shuttle: `-1` reverse (-1×/-2×/-4×), `0` pause, `+1` forward (1×/2×/4×).
+    func shuttle(_ dir: Int) {
+        guard player.currentItem != nil else { return }
+        if dir == 0 {
+            player.pause()
+            return
+        }
+        let cur = player.rate
+        let next: Float
+        if dir > 0 {
+            if time >= project.duration - 0.02 { seek(0) }
+            next = cur >= 3.5 ? 4 : (cur >= 1.5 ? 4 : (cur >= 0.5 ? 2 : 1))
+        } else {
+            if time <= 0.02 { seek(project.duration) }
+            next = cur <= -3.5 ? -4 : (cur <= -1.5 ? -4 : (cur <= -0.5 ? -2 : -1))
+        }
+        player.rate = next
+    }
+
     func seek(_ seconds: Double) {
         let t = min(max(0, seconds), project.duration)
         time = t
         player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
-    func stepFrame(_ dir: Int) { seek(time + Double(dir) / 30) }
+    func stepFrame(_ dir: Int) {
+        if isPlaying { player.pause() }
+        seek(time + Double(dir) / 30)
+    }
+
+    func zoomIn() { zoom = min(240, (zoom * 1.35).rounded()) }
+    func zoomOut() { zoom = max(8, (zoom / 1.35).rounded()) }
+    func zoomFit() {
+        let dur = max(project.duration, 10)
+        zoom = min(240, max(8, (900 / dur).rounded()))
+    }
+
+    func saveNow() {
+        commit(rebuild: false)
+    }
 
     // MARK: Build
 
@@ -761,7 +794,7 @@ final class ProjectEditor {
         undoStack = []
         redoStack = []
         lastKey = nil
-        selection = []
+        clearSelection()
         missing = p.missingPaths()
         seek(0)
         scheduleBuild()

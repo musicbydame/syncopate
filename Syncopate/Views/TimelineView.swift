@@ -107,6 +107,7 @@ struct TimelineView: View {
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0)
                         .onChanged { v in
+                            AppRouter.clearTextFocus()
                             queue.clearTimelineSelection()
                             scrub(to: Double(min(max(v.location.x / width, 0), 1)) * duration, width: width, duration: duration)
                         }
@@ -297,7 +298,11 @@ private struct CaptionBlock: View {
                 .contentShape(Rectangle())
                 .highPriorityGesture(drag(.body))
                 .onTapGesture(count: 2) { queue.selectCaption(line.id); editing = line.id }
-                .onTapGesture { queue.selectCaption(line.id); playback.seek(line.start) }
+                .onTapGesture {
+                    AppRouter.clearTextFocus()
+                    queue.selectCaption(line.id)
+                    playback.seek(line.start)
+                }
                 .onHover { $0 ? NSCursor.openHand.push() : NSCursor.pop() }
             edge(.right)
         }
@@ -399,6 +404,7 @@ private struct SyncFXBlock: View {
             .contentShape(Rectangle())
             .highPriorityGesture(drag(.body))
             .onTapGesture {
+                AppRouter.clearTextFocus()
                 queue.selectFX(item.id)
                 playback.seek(item.start)
             }

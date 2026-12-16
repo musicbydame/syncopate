@@ -49,8 +49,8 @@ final class Playback {
         }
     }
 
-    private var trimIn: Double { clip?.edit.trimIn ?? 0 }
-    private var trimOut: Double { clip?.trimOut ?? 0 }
+    var trimIn: Double { clip?.edit.trimIn ?? 0 }
+    var trimOut: Double { clip?.trimOut ?? 0 }
     private var loopEnd: Double { min(trimIn + 3, trimOut) }
 
     // MARK: Loading
@@ -310,22 +310,53 @@ final class Playback {
         player.play()
     }
 
+    /// Premiere-style J / K / L shuttle: `-1` reverse (-1×/-2×/-4×), `0` pause, `+1` forward (1×/2×/4×).
+    func shuttle(_ dir: Int) {
+        guard composition != nil else { return }
+        if dir == 0 {
+            player.pause()
+            return
+        }
+        if looping && dir < 0 {
+            looping = false
+            reloadItem(at: time, play: false)
+        }
+        let cur = player.rate
+        let next: Float
+        if dir > 0 {
+            if !looping, time >= trimOut - 0.02 { seek(trimIn) }
+            next = cur >= 3.5 ? 4 : (cur >= 1.5 ? 4 : (cur >= 0.5 ? 2 : 1))
+        } else {
+            if time <= trimIn + 0.02 { seek(trimOut) }
+            next = cur <= -3.5 ? -4 : (cur <= -1.5 ? -4 : (cur <= -0.5 ? -2 : -1))
+        }
+        player.rate = next
+        flash(next == 1 ? "1×" : (next == -1 ? "-1×" : "\(Int(next))×"))
+    }
+
     func seek(_ seconds: Double) {
         let t = min(max(seconds, trimIn), max(trimIn, trimOut))
         time = t
         player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
-    func stepFrame(_ dir: Int) { seek(time + Double(dir) / (clip?.fps ?? 30)) }
+    func stepFrame(_ dir: Int) {
+        if isPlaying { player.pause() }
+        seek(time + Double(dir) / (clip?.fps ?? 30))
+    }
 
     func stepBeat(_ dir: Int) {
-        guard let beats = clip?.analysis?.grid?.beats else { return stepFrame(dir) }
+        if isPlaying { player.pause() }
+        guard let rawBeats = clip?.analysis?.grid?.beats else { return stepFrame(dir) }
+        let shift = clip?.edit.nudge ?? 0
+        let beats = rawBeats.map { $0 - shift }
         let target = dir > 0 ? beats.first { $0 > time + 0.01 } : beats.last { $0 < time - 0.01 }
         if let target { seek(target) }
     }
 
     func jumpToDrop() {
-        guard let drop = clip?.analysis?.grid?.drop else { return flash("No drop detected") }
+        guard let rawDrop = clip?.analysis?.grid?.drop else { return flash("No drop detected") }
+        let drop = rawDrop - (clip?.edit.nudge ?? 0)
         seek(drop)
         flash("Drop")
     }

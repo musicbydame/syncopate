@@ -20,6 +20,11 @@ struct PreviewCanvasView: View {
         .accessibilityLabel("Preview")
         .accessibilityAddTraits(.updatesFrequently)
         .aspectRatio(9.0 / 16.0, contentMode: .fit)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            AppRouter.clearTextFocus()
+            playback.toggle()
+        }
         .overlay(alignment: .top) {
             if showHUD, let hud = playback.hud {
                 Text(hud)

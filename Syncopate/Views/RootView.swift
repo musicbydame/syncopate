@@ -6,21 +6,25 @@ import SwiftUI
 struct RootView: View {
     enum Mode: String { case sync, editor, autoEditor }
 
+    @Environment(AppRouter.self) private var router
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
     @Environment(ProjectEditor.self) private var editor
     @AppStorage(Prefs.watchFolder) private var watchFolder = Prefs.defaultWatchFolder
-    @State private var mode: Mode = .sync
     @AppStorage(Prefs.cineWorkspace) private var workspace = ""
     @AppStorage(Prefs.agentCLI) private var agentCLI = false
     @AppStorage("mediaRailOpen") private var railOpen = true
     @AppStorage("inspectorOpen") private var inspectorOpen = true
     @State private var dropping = false
 
+    private var modeBinding: Binding<Mode> {
+        Binding(get: { router.mode }, set: { router.mode = $0 })
+    }
+
     var body: some View {
         VStack(spacing: 4) {
-            TopBar(mode: $mode, railOpen: $railOpen, inspectorOpen: $inspectorOpen)
-            if mode == .sync {
+            TopBar(mode: modeBinding, railOpen: $railOpen, inspectorOpen: $inspectorOpen)
+            if router.mode == .sync {
                 EditingWorkspace(railOpen: railOpen, inspectorOpen: inspectorOpen) {
                     QueueRail(openInEditor: openInEditor)
                 } stage: {
@@ -30,7 +34,7 @@ struct RootView: View {
                 } tracks: {
                     TimelineView(clip: queue.selected, openInEditor: openInEditor)
                 }
-            } else if mode == .autoEditor {
+            } else if router.mode == .autoEditor {
                 autoEditor
             } else {
                 EditorWindowView(railOpen: railOpen, inspectorOpen: inspectorOpen)
@@ -49,19 +53,20 @@ struct RootView: View {
         }
         // Inner drop targets (tracks, master, stem) win over this one.
         .dropDestination(for: URL.self) { urls, _ in
-            guard mode != .autoEditor else { return false }
-            if mode == .editor { editor.add(urls) } else { queue.add(urls) }
+            guard router.mode != .autoEditor else { return false }
+            if router.mode == .editor { editor.add(urls) } else { queue.add(urls) }
             return true
         } isTargeted: { t in withAnimation(Theme.Motion.micro) { dropping = t } }
         .onOpenURL { url in
             guard agentCLI, url.absoluteString == "syncopate://auto-editor/rough-cut" else { return }
-            mode = .autoEditor
+            router.mode = .autoEditor
             buildCut()
         }
         .task { queue.watch(watchFolder) }
         .onChange(of: watchFolder) { _, path in queue.watch(path) }
         .onChange(of: queue.selected, initial: true) { _, clip in Task { await playback.update(clip) } }
-        .onChange(of: mode) { _, m in
+        .onChange(of: router.mode) { _, m in
+            AppRouter.clearTextFocus()
             if m != .sync { playback.player.pause() }
             if m != .editor { editor.player.pause() }
         }
@@ -89,7 +94,7 @@ struct RootView: View {
                 if let message = editor.cutStatus {
                     if !editor.cutFailed {
                         Text(message)
-                        EditorButton(title: "Open Editor") { withAnimation(Theme.Motion.short) { mode = .editor } }
+                        EditorButton(title: "Open Editor") { withAnimation(Theme.Motion.short) { router.mode = .editor } }
                     } else if FileManager.default.fileExists(atPath: workspace + "/raws") {
                         ErrorFix(message, fix: "Show in Finder") {
                             NSWorkspace.shared.open(URL(fileURLWithPath: workspace + "/raws", isDirectory: true))
@@ -126,7 +131,7 @@ struct RootView: View {
 
     private func openInEditor(_ clip: Clip) {
         editor.add([clip.url])
-        withAnimation(Theme.Motion.short) { mode = .editor }
+        withAnimation(Theme.Motion.short) { router.mode = .editor }
     }
 }
 
@@ -148,7 +153,7 @@ private struct TopBar: View {
                 .help("Workspace (⇧⌘E)")
             Button("") { withAnimation(Theme.Motion.short) { mode = mode == .sync ? .editor : .sync } }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
-                .opacity(0).frame(width: 0, height: 0).allowsHitTesting(false)
+                .opacity(0).frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true)
 
             if mode != .autoEditor {
                 Rectangle().fill(Theme.line2).frame(width: 1, height: 20)
