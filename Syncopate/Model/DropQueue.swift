@@ -46,14 +46,6 @@ final class DropQueue {
     var captionErrors: [Clip.ID: any Error] = [:]
 
     var selected: Clip? { clips.first { $0.id == selection } }
-    var selectedFXClip: FXClip? {
-        guard let id = selectedFX else { return nil }
-        return selected?.edit.fxClips.first { $0.id == id }
-    }
-    var selectedCaptionLine: CaptionLine? {
-        guard let id = selectedCaption else { return nil }
-        return selected?.edit.captions.first { $0.id == id }
-    }
 
     func selectFX(_ id: FXClip.ID?) {
         selectedFX = id
@@ -429,7 +421,6 @@ final class DropQueue {
         clips[i].status = .ready
         a.masterPath = nil
         a.offset = 0
-        a.coarseOffset = 0
         a.confidence = 0
         a.grid = nil
         a.peaks = []

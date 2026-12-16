@@ -8,7 +8,6 @@ struct SyncResult: Sendable, Equatable {
     var offset: Double
     /// Normalized cross-correlation at the match, 0…1.
     var confidence: Double
-    var coarseOffset: Double
     /// ±50 ms at 48 kHz around the strongest camera transient, aligned at `offset`.
     var transientCamera: [Float] = []
     var transientMaster: [Float] = []
@@ -141,7 +140,7 @@ enum AudioSyncEngine {
         let offset = j / rate - Double(s0) / rate
 
         // Strongest camera transient, for the inspector's zoomed alignment view.
-        var result = SyncResult(offset: offset, confidence: 0, coarseOffset: coarse)
+        var result = SyncResult(offset: offset, confidence: 0)
         let h = 2400
         let i = Int(vDSP.indexOfMaximumMagnitude(sv).0)
         let mj = b0 + bi - w + i

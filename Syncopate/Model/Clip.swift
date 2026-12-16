@@ -32,7 +32,7 @@ struct Clip: Identifiable, Hashable {
 /// Results of the ingest pipeline; cached as JSON per clip so reopening is instant.
 struct ClipAnalysis: Codable, Sendable, Hashable {
     var masterPath: String?
-    var offset = 0.0, coarseOffset = 0.0, confidence = 0.0
+    var offset = 0.0, confidence = 0.0
     var grid: BeatGrid?
     var peaks: [Float] = []
     /// Set when `peaks` cover the whole master (buckets/s from master time 0); nil = peaks span the clip only.

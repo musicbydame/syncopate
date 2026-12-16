@@ -57,7 +57,6 @@ enum ClipPipeline {
             let coarse = Double(match.lag) / rate
             let fine = autoSync ? try? await AudioSyncEngine.refine(scratch: url, master: match.master, coarse: coarse) : nil
             a.masterPath = match.master.path
-            a.coarseOffset = coarse
             a.offset = fine?.offset ?? coarse
             a.confidence = match.confidence
             a.transientCamera = fine?.transientCamera ?? []

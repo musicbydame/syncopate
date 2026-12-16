@@ -124,8 +124,6 @@ struct Project: Codable, Hashable, Sendable {
 
     var duration: Double { clips.map(\.end).max() ?? 0 }
 
-    /// Captions placed by playback: a column as wide as a 9:16 frame of this height, so landscape keeps reel-sized text.
-    var captionColumn: CGSize { CGSize(width: canvas.height * 9 / 16, height: canvas.height) }
     var canvas: CGSize { landscape ? CGSize(width: 1920, height: 1080) : CGSize(width: 1080, height: 1920) }
 
     /// True when `clip` sits on its track without overlapping another clip there.
@@ -143,8 +141,6 @@ struct Project: Codable, Hashable, Sendable {
     }
 
     var fxTrackCount: Int { FXClip.trackCount(in: fxClips) }
-
-    func fitsFX(_ clip: FXClip) -> Bool { FXClip.fits(clip, in: fxClips) }
 
     /// Places an FX clip on its requested FX layer or bumps up to the first free FX layer so overlapping FX never stack.
     @discardableResult

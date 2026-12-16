@@ -39,11 +39,6 @@ enum Prefs {
     /// [master path (or clip path): lyrics text], so every clip of a song shares its linked lyrics.
     static let lyrics = "lyrics"
 
-    // Hooks & AI
-    static let hookEngine = "hookEngine"
-    static let snapshotPath = "snapshotPath"
-    static let voiceRules = "voiceRules"
-
     // Appearance
     static let colorScheme = "colorScheme"
     static let safeZones = "safeZones"
@@ -53,7 +48,6 @@ enum Prefs {
     static let defaultWatchFolder = home + "/Movies/Syncopate Drop"
     static let defaultMastersFolder = home + "/Music/Bounces"
     static let defaultProxyCache = home + "/Library/Caches/Syncopate"
-    static let defaultSnapshotPath = ""
     /// NCC of phone-mic scratch vs master; unrelated audio scores < 0.05. Calibrate on real club/studio clips.
     static let defaultSyncConfidence = 0.2
     static let defaultDictionary = "Ableton, CDJ, Serum, 808"

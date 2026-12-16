@@ -201,9 +201,6 @@ enum FX: String, Codable, CaseIterable, Sendable, Hashable {
             .cropped(to: size)
     }()
 
-    /// Effects that trigger on the beat grid (or a synthetic 128 BPM grid when no master is linked).
-    static let needsBeats: Set<FX> = [.blackFlash, .shake, .reboundSwing, .zoom, .miniZoom, .flash, .rgb, .glitch, .mirror]
-
     struct Timing: Sendable, Hashable {
         var beats: [Double]
         var drop: Double?

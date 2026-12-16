@@ -7,13 +7,6 @@ import os
 struct ExportSettings: Codable, Hashable, Sendable {
     enum Codec: String, Codable, CaseIterable, Sendable {
         case h264 = "H.264", hevc = "HEVC", prores = "ProRes 422"
-        var blurb: String {
-            switch self {
-            case .h264: "Plays everywhere. Best for uploading."
-            case .hevc: "About a third smaller at the same quality."
-            case .prores: "Edit-grade master .mov. Large files."
-            }
-        }
     }
     enum Quality: String, Codable, CaseIterable, Sendable { case social = "Social", high = "High", max = "Max" }
 

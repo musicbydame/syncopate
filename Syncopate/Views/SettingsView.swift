@@ -5,7 +5,7 @@ import SwiftUI
 /// ⌘, — tabs, all persisted to UserDefaults via `@AppStorage`.
 struct SettingsView: View {
     enum Tab: String, CaseIterable {
-        case folders = "Folders & Ingest", autoEditor = "Auto Editor", audio = "Audio & Sync", captions = "Captions", hooks = "Hooks & AI", appearance = "Appearance"
+        case folders = "Folders & Ingest", autoEditor = "Auto Editor", audio = "Audio & Sync", captions = "Captions", appearance = "Appearance"
     }
 
     @State private var tab: Tab = .folders
@@ -27,10 +27,6 @@ struct SettingsView: View {
     @AppStorage(Prefs.whisperModel) private var whisperModel = Transcriber.models[0].id
     @AppStorage(Prefs.captionPreset) private var captionPreset = CaptionStyle.rise.rawValue
     @AppStorage(Prefs.dictionary) private var dictionary = Prefs.defaultDictionary
-    // Hooks & AI
-    @AppStorage(Prefs.hookEngine) private var hookEngine = "claude"
-    @AppStorage(Prefs.snapshotPath) private var snapshotPath = Prefs.defaultSnapshotPath
-    @AppStorage(Prefs.voiceRules) private var voiceRules = ""
     // Appearance
     @AppStorage(Prefs.colorScheme) private var colorScheme = "dark"
     @AppStorage(Prefs.safeZones) private var safeZones = "ig"
@@ -41,7 +37,7 @@ struct SettingsView: View {
         HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Settings").font(Theme.Fonts.medium(18)).padding(10)
-                ForEach(Tab.allCases.filter { $0 != .hooks }, id: \.self) { item in
+                ForEach(Tab.allCases, id: \.self) { item in
                     Button {
                         withAnimation(Theme.Motion.short) { tab = item }
                     } label: {
@@ -70,7 +66,6 @@ struct SettingsView: View {
                     case .folders: folders
                     case .audio: audio
                     case .captions: captions
-                    case .hooks: hooks
                     case .appearance: appearance
                     }
                 }
@@ -92,7 +87,6 @@ struct SettingsView: View {
         case .autoEditor: "scissors"
         case .audio: "waveform"
         case .captions: "captions.bubble"
-        case .hooks: "text.quote"
         case .appearance: "circle.lefthalf.filled"
         }
     }
@@ -155,14 +149,6 @@ struct SettingsView: View {
             }
         }
         GlassField(label: "Producer dictionary (comma-separated)", text: $dictionary)
-    }
-
-    @ViewBuilder private var hooks: some View {
-        labeled("Hook engine") {
-            EditorSegments(options: [("claude", "Claude CLI"), ("api", "API"), ("offline", "Offline")], selection: $hookEngine)
-        }
-        GlassField(label: "Voice snapshot.json (optional)", text: $snapshotPath)
-        GlassField(label: "Voice rules", placeholder: "e.g. no emojis, lowercase, under 8 words", text: $voiceRules)
     }
 
     @ViewBuilder private var appearance: some View {
