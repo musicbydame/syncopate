@@ -134,16 +134,17 @@ private struct EditorStage: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack(spacing: 14) {
+            HStack(spacing: 10) {
                 if !editor.project.landscape {
                     Button {
                         let order = ["off", "ig", "tiktok", "both"]
                         zones = order[((order.firstIndex(of: zones) ?? 0) + 1) % order.count]
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Image(systemName: zones == "off" ? "rectangle.dashed" : "rectangle.inset.filled")
-                            Text(["ig": "IG Reels", "tiktok": "TikTok", "both": "Both"][zones] ?? "Safe zones")
-                                .font(Theme.Fonts.body(12.5))
+                            Text(["ig": "IG Reels", "tiktok": "TikTok", "both": "Both"][zones] ?? "Safe")
+                                .font(Theme.Fonts.body(12))
+                                .lineLimit(1)
                         }
                         .foregroundStyle(zones == "off" ? Theme.muted : Theme.slate)
                     }
@@ -151,20 +152,27 @@ private struct EditorStage: View {
                     .accessibilityValue(["ig": "IG Reels", "tiktok": "TikTok", "both": "Both"][zones] ?? "Off")
                     .help("Cycle safe zones (IG Reels / TikTok / Both / Off)")
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 Button { AppRouter.clearTextFocus(); editor.toggle() } label: { Image(systemName: editor.isPlaying ? "pause.fill" : "play.fill") }
                     .accessibilityLabel(editor.isPlaying ? "Pause" : "Play")
                     .help("Play / Pause (Space)")
                 Button { editor.splitAtPlayhead() } label: { Image(systemName: "scissors") }
                     .iconLabel("Split at playhead", key: "⌘K")
-                Text(Timecode.smpte(editor.time)).foregroundStyle(Theme.slate)
-                Rectangle().fill(Theme.line2).frame(width: 1, height: 14)
-                Text(Timecode.smpte(editor.project.duration)).foregroundStyle(Theme.muted)
-                Spacer()
+                HStack(spacing: 8) {
+                    Text(Timecode.smpte(editor.time)).foregroundStyle(Theme.slate)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            Rectangle().fill(Theme.line2).frame(width: 1, height: 14)
+                            Text(Timecode.smpte(editor.project.duration)).foregroundStyle(Theme.muted)
+                        }
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                }
+                Spacer(minLength: 4)
                 Button { editor.exportFCPXML() } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: "square.and.arrow.up")
-                        Text("FCPXML").font(Theme.Fonts.body(12))
+                        Text("FCPXML").font(Theme.Fonts.body(12)).lineLimit(1)
                     }
                     .foregroundStyle(editor.project.clips.isEmpty ? Theme.faint : Theme.muted)
                 }

@@ -183,14 +183,18 @@ private struct HookInspectorView: View {
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
     @AppStorage(Prefs.hookCoachEngine) private var coachEngineRaw = HookCoach.Engine.localCLI.rawValue
-    @AppStorage(Prefs.hookCoachModel) private var coachModel = ""
+    @AppStorage(Prefs.hookCoachOllamaModel) private var coachOllamaModel = ""
+    @AppStorage(Prefs.hookCoachAnthropicModel) private var coachAnthropicModel = ""
+    @AppStorage(Prefs.hookCoachOpenAIModel) private var coachOpenAIModel = ""
     @AppStorage(Prefs.hookCoachVoice) private var coachVoice = Prefs.defaultVoiceRules
     var clip: Clip
 
+    @State private var coachTask: Task<Void, Never>?
     @State private var generating = false
     @State private var coachResult: HookCoachResult?
     @State private var coachError: String?
     @State private var copiedCaption = false
+    @State private var copyResetTask: Task<Void, Never>?
 
     private let labels = ["Hook A", "Hook B", "Hook C"]
 
@@ -249,8 +253,10 @@ private struct HookInspectorView: View {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(res.caption, forType: .string)
                                 copiedCaption = true
-                                Task {
+                                copyResetTask?.cancel()
+                                copyResetTask = Task {
                                     try? await Task.sleep(for: .seconds(2))
+                                    guard !Task.isCancelled else { return }
                                     copiedCaption = false
                                 }
                             }
@@ -357,10 +363,13 @@ private struct HookInspectorView: View {
                     .font(Theme.Fonts.body(12))
                     HStack(spacing: 8) {
                         Text("Opacity").font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
-                        Slider(value: Binding(
+                        EditorSlider(value: Binding(
                             get: { clip.edit.watermark.opacity },
-                            set: { v in queue.updateEdit(clip.id) { $0.watermark.opacity = v } }
-                        ), in: 0.2...1.0)
+                            set: { v in queue.updateEdit(clip.id, persist: false) { $0.watermark.opacity = v } }
+                        ), in: 0.2...1.0) { editing in
+                            if !editing { queue.updateEdit(clip.id) { _ in } }
+                        }
+                        .tint(Theme.accent)
                         Text("\(Int((clip.edit.watermark.opacity * 100).rounded()))%")
                             .font(Theme.Fonts.mono(11)).foregroundStyle(Theme.muted)
                             .frame(width: 34, alignment: .trailing)
@@ -368,13 +377,27 @@ private struct HookInspectorView: View {
                 }
             }
         }
+        .onChange(of: clip.id) { _, _ in
+            coachTask?.cancel()
+            coachTask = nil
+            generating = false
+            coachResult = nil
+            coachError = nil
+            copiedCaption = false
+        }
     }
 
     private func runCoach() {
+        coachTask?.cancel()
         generating = true
         coachError = nil
         let trimmedDur = max(0, clip.trimOut - clip.edit.trimIn)
-        let dropRel = clip.analysis?.grid?.drop.map { max(0, $0 - clip.edit.nudge - clip.edit.trimIn) }
+        // Only report a drop timestamp when the drop actually falls inside the trimmed reel.
+        let dropRel: Double? = clip.analysis?.grid?.drop.flatMap { raw in
+            let at = raw - clip.edit.nudge
+            guard at >= clip.edit.trimIn, at <= clip.trimOut else { return nil }
+            return at - clip.edit.trimIn
+        }
         let transcript = clip.edit.captions.map(\.text).joined(separator: " ")
         let ctx = HookCoach.Context(
             clipName: clip.name,
@@ -387,21 +410,31 @@ private struct HookInspectorView: View {
             voiceRules: coachVoice
         )
         let engine = HookCoach.Engine(rawValue: coachEngineRaw) ?? .localCLI
-        let model = coachModel
+        let model: String = switch engine {
+        case .localCLI: coachOllamaModel
+        case .anthropic: coachAnthropicModel
+        case .openai: coachOpenAIModel
+        }
         let clipID = clip.id
-        Task {
+        coachTask = Task {
             do {
                 let res = try await HookCoach.generate(context: ctx, engine: engine, preferredModel: model)
+                guard !Task.isCancelled else { return }
                 coachResult = res
                 queue.updateEdit(clipID) { e in
                     e.hookVariants = res.hooks
                     if let first = res.hooks.first { e.hookTitle = first }
                 }
-                playback.seek(playback.trimIn)
+                if queue.selection == clipID { playback.seek(playback.trimIn) }
                 generating = false
+                coachTask = nil
+            } catch is CancellationError {
+                return
             } catch {
+                guard !Task.isCancelled else { return }
                 coachError = error.localizedDescription
                 generating = false
+                coachTask = nil
             }
         }
     }

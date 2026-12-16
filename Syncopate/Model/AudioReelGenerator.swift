@@ -95,14 +95,18 @@ enum AudioReelGenerator {
     static func generate(_ options: AudioReelOptions, to outputURL: URL,
                          progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let asset = AVURLAsset(url: options.audioURL)
-        let totalDuration = try await asset.load(.duration).seconds
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
-        guard totalDuration.isFinite, totalDuration > 0.2, !audioTracks.isEmpty else {
+        guard let srcTrack = audioTracks.first else { throw AudioReelError.emptyAudio }
+        let trackRange = try await srcTrack.load(.timeRange)
+        let trackStart = trackRange.start.seconds.isFinite ? max(0, trackRange.start.seconds) : 0
+        let trackEnd = trackRange.end.seconds.isFinite ? trackRange.end.seconds : (try await asset.load(.duration).seconds)
+        let availableDuration = trackEnd - trackStart
+        guard availableDuration.isFinite, availableDuration > 0.2 else {
             throw AudioReelError.emptyAudio
         }
 
-        let start = max(0, min(options.startTime, max(0, totalDuration - 0.5)))
-        let dur = max(0.5, min(options.duration, totalDuration - start))
+        let start = max(trackStart, min(options.startTime, max(trackStart, trackEnd - 0.2)))
+        let dur = max(0.2, min(options.duration, trackEnd - start))
         let fps = max(24, min(60, options.fps))
         let width = Int(options.size.width)
         let height = Int(options.size.height)
@@ -110,9 +114,11 @@ enum AudioReelGenerator {
         // 1. Analyze the audio slice for visualizer peaks & beat pulse.
         let analysisRate = 16_000.0
         let pcm = try await AudioSyncEngine.readMono(options.audioURL, sampleRate: analysisRate, from: start, upTo: start + dur)
-        let peaksRate = Double(fps)
-        let buckets = max(32, Int((dur * peaksRate).rounded()))
-        let peaks = AudioSyncEngine.peaks(pcm, buckets: buckets)
+        let buckets = max(32, Int((dur * Double(fps)).rounded()))
+        let rawPeaks = AudioSyncEngine.peaks(pcm, buckets: buckets)
+        let maxPeak = max(0.15, rawPeaks.max() ?? 1.0)
+        let peaks = rawPeaks.map { min(1.0, $0 / maxPeak) }
+        let peaksRate = Double(peaks.count) / max(dur, 0.001)
         let grid = BeatGridAnalyzer.analyze(pcm, sampleRate: analysisRate)
         let beats = grid?.beats ?? []
 
@@ -161,9 +167,13 @@ enum AudioReelGenerator {
         // Audio reader & writer input for the trimmed audio slice with clean fade-in/out.
         let audioComp = AVMutableComposition()
         let compAudio = audioComp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!
-        let sliceRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 48000),
-                                     duration: CMTime(seconds: dur, preferredTimescale: 48000))
-        try compAudio.insertTimeRange(sliceRange, of: audioTracks[0], at: .zero)
+        let rawSlice = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 48000),
+                                   duration: CMTime(seconds: dur, preferredTimescale: 48000))
+        let sliceRange = rawSlice.intersection(trackRange)
+        guard sliceRange.duration.seconds > 0.05 else { throw AudioReelError.emptyAudio }
+        try withExtendedLifetime(asset) {
+            try compAudio.insertTimeRange(sliceRange, of: srcTrack, at: .zero)
+        }
 
         let audioMix = AVMutableAudioMix()
         let mixParams = AVMutableAudioMixInputParameters(track: compAudio)
@@ -208,55 +218,73 @@ enum AudioReelGenerator {
         let cleanArtist = options.artist.trimmingCharacters(in: .whitespacesAndNewlines)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
 
-        // Pump video and audio concurrently via structured tasks.
+        // Pump video and audio concurrently via structured tasks; cancel reader & writer cleanly on error/cancellation.
         nonisolated(unsafe) let vIn = videoInput
         nonisolated(unsafe) let vAd = adaptor
         nonisolated(unsafe) let aOut = audioOutput
         nonisolated(unsafe) let aIn = audioInput
+        nonisolated(unsafe) let wRef = writer
+        nonisolated(unsafe) let rRef = reader
 
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask {
-                for frame in 0..<totalFrames {
-                    try Task.checkCancellation()
-                    while !vIn.isReadyForMoreMediaData {
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    for frame in 0..<totalFrames {
                         try Task.checkCancellation()
-                        try await Task.sleep(for: .milliseconds(2))
+                        while !vIn.isReadyForMoreMediaData {
+                            if wRef.status != .writing {
+                                throw AudioReelError.writerFailed(wRef.error?.localizedDescription ?? "Video encoder stopped")
+                            }
+                            try Task.checkCancellation()
+                            try await Task.sleep(for: .milliseconds(2))
+                        }
+                        let t = Double(frame) / Double(fps)
+                        let pulse = Self.beatPulse(at: t, beats: beats)
+                        let bars = Self.visualizerBars(at: t, peaks: peaks, peaksRate: peaksRate, barCount: 32)
+                        guard let pool = vAd.pixelBufferPool else { throw AudioReelError.pixelBufferFailed }
+                        var pb: CVPixelBuffer?
+                        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let buffer = pb else {
+                            throw AudioReelError.pixelBufferFailed
+                        }
+                        Self.drawFrame(into: buffer, width: width, height: height, colorSpace: colorSpace,
+                                       backdrop: backdrop, coverCard: coverCard,
+                                       title: cleanTitle, artist: cleanArtist,
+                                       pulse: pulse, bars: bars)
+                        let pts = CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps))
+                        guard vAd.append(buffer, withPresentationTime: pts) else {
+                            throw AudioReelError.writerFailed(wRef.error?.localizedDescription ?? "Failed appending video frame")
+                        }
+                        if frame % 3 == 0 || frame == totalFrames - 1 {
+                            progress(Double(frame + 1) / Double(totalFrames))
+                        }
                     }
-                    let t = Double(frame) / Double(fps)
-                    let pulse = Self.beatPulse(at: t, beats: beats)
-                    let bars = Self.visualizerBars(at: t, peaks: peaks, peaksRate: peaksRate, barCount: 32)
-                    guard let pool = vAd.pixelBufferPool else { throw AudioReelError.pixelBufferFailed }
-                    var pb: CVPixelBuffer?
-                    guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let buffer = pb else {
-                        throw AudioReelError.pixelBufferFailed
-                    }
-                    Self.drawFrame(into: buffer, width: width, height: height, colorSpace: colorSpace,
-                                   backdrop: backdrop, coverCard: coverCard,
-                                   title: cleanTitle, artist: cleanArtist,
-                                   pulse: pulse, bars: bars)
-                    let pts = CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps))
-                    vAd.append(buffer, withPresentationTime: pts)
-                    if frame % 3 == 0 || frame == totalFrames - 1 {
-                        progress(Double(frame + 1) / Double(totalFrames))
-                    }
+                    vIn.markAsFinished()
                 }
-                vIn.markAsFinished()
-            }
 
-            group.addTask {
-                while true {
-                    try Task.checkCancellation()
-                    if !aIn.isReadyForMoreMediaData {
-                        try await Task.sleep(for: .milliseconds(2))
-                        continue
+                group.addTask {
+                    while true {
+                        try Task.checkCancellation()
+                        if !aIn.isReadyForMoreMediaData {
+                            if wRef.status != .writing {
+                                throw AudioReelError.writerFailed(wRef.error?.localizedDescription ?? "Audio encoder stopped")
+                            }
+                            try await Task.sleep(for: .milliseconds(2))
+                            continue
+                        }
+                        guard let sb = aOut.copyNextSampleBuffer() else { break }
+                        guard aIn.append(sb) else {
+                            throw AudioReelError.writerFailed(wRef.error?.localizedDescription ?? "Failed appending audio buffer")
+                        }
                     }
-                    guard let sb = aOut.copyNextSampleBuffer() else { break }
-                    aIn.append(sb)
+                    aIn.markAsFinished()
                 }
-                aIn.markAsFinished()
-            }
 
-            try await group.waitForAll()
+                try await group.waitForAll()
+            }
+        } catch {
+            rRef.cancelReading()
+            wRef.cancelWriting()
+            throw error
         }
 
         await writer.finishWriting()
@@ -275,6 +303,10 @@ enum AudioReelGenerator {
     // MARK: Rendering Helpers
 
     private static func loadCGImage(from url: URL) -> CGImage? {
+        // Apply EXIF orientation so portrait/rotated phone photos render upright.
+        if let ci = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) {
+            return CIContext().createCGImage(ci, from: ci.extent)
+        }
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(src, 0, nil)
     }
@@ -395,8 +427,9 @@ enum AudioReelGenerator {
         ctx.setLineWidth(2 * scaleFactor)
         ctx.strokePath()
 
-        // 3. Title & Artist text below cover card (inside safe zone above bottom IG/TikTok chrome).
-        let textTopY = cardRect.minY - 56 * scaleFactor
+        // 3. Title & Artist text anchored to unpulsed cover bottom so typography never bounces on beats.
+        let baseCardSide = w * 0.68
+        let textTopY = (h * 0.57 - baseCardSide / 2) - 58 * scaleFactor
         if !title.isEmpty {
             drawCenteredText(title, in: ctx, y: textTopY, width: w * 0.84, canvasWidth: w,
                              fontSize: 48 * scaleFactor, weight: .bold, alpha: 0.98)

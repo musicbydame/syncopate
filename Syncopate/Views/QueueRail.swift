@@ -52,7 +52,7 @@ struct QueueRail: View {
             }
             .sheet(isPresented: $showAudioReel) {
                 AudioReelSheet(destinationFolder: queue.folder ?? URL(fileURLWithPath: watchFolder, isDirectory: true)) { createdURL in
-                    queue.selection = createdURL
+                    queue.selectCreatedClip(createdURL)
                 }
             }
             Divider().overlay(Theme.line)
@@ -362,6 +362,8 @@ private struct AudioReelSheet: View {
     @State private var running = false
     @State private var progress = 0.0
     @State private var error: String?
+    @State private var scanTask: Task<Void, Never>?
+    @State private var renderTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -428,7 +430,7 @@ private struct AudioReelSheet: View {
                 HStack(spacing: 10) {
                     Text("Start \(Timecode.short(startTime))")
                         .font(Theme.Fonts.mono(12)).foregroundStyle(Theme.slate)
-                    Stepper("", value: $startTime, in: 0...600, step: 1).labelsHidden()
+                    Stepper("", value: $startTime, in: 0...3600, step: 1).labelsHidden()
                     Spacer()
                     EditorSegments(options: [(10.0, "10 s"), (15.0, "15 s"), (20.0, "20 s"), (30.0, "30 s")], selection: $duration)
                 }
@@ -448,7 +450,11 @@ private struct AudioReelSheet: View {
 
             HStack {
                 Spacer()
-                EditorButton(title: "Cancel", disabled: running) { dismiss() }
+                EditorButton(title: running ? "Cancel Render" : "Cancel") {
+                    scanTask?.cancel()
+                    renderTask?.cancel()
+                    dismiss()
+                }
                 EditorButton(title: running ? "Rendering…" : "Generate Reel", systemImage: "wand.and.stars",
                              active: true, disabled: audioURL == nil || running) {
                     generateReel()
@@ -458,6 +464,10 @@ private struct AudioReelSheet: View {
         .padding(20)
         .frame(width: 480)
         .background(Theme.surface)
+        .onDisappear {
+            scanTask?.cancel()
+            renderTask?.cancel()
+        }
     }
 
     private func pickAudio() {
@@ -465,6 +475,8 @@ private struct AudioReelSheet: View {
         panel.allowedContentTypes = [.audio]
         panel.directoryURL = URL(fileURLWithPath: UserDefaults.standard.string(forKey: Prefs.mastersFolder) ?? Prefs.defaultMastersFolder)
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        scanTask?.cancel()
+        scanning = false
         audioURL = url
         if title.isEmpty { title = url.deletingPathExtension().lastPathComponent }
         detectedBPM = nil
@@ -480,18 +492,26 @@ private struct AudioReelSheet: View {
 
     private func findBestCut() {
         guard let audioURL else { return }
+        scanTask?.cancel()
         scanning = true
         error = nil
         let targetDur = duration
-        Task {
+        let pickedAudio = audioURL
+        scanTask = Task {
             do {
-                let res = try await AudioReelGenerator.suggestBestWindow(audioURL: audioURL, desiredDuration: targetDur)
+                let res = try await AudioReelGenerator.suggestBestWindow(audioURL: pickedAudio, desiredDuration: targetDur)
+                guard !Task.isCancelled, self.audioURL == pickedAudio else { return }
                 startTime = res.start.rounded()
                 duration = [10.0, 15.0, 20.0, 30.0].min(by: { abs($0 - res.duration) < abs($1 - res.duration) }) ?? res.duration
                 detectedBPM = res.bpm
                 scanning = false
+                scanTask = nil
+            } catch is CancellationError {
+                return
             } catch {
+                guard !Task.isCancelled, self.audioURL == pickedAudio else { return }
                 scanning = false
+                scanTask = nil
                 self.error = error.localizedDescription
             }
         }
@@ -499,13 +519,16 @@ private struct AudioReelSheet: View {
 
     private func generateReel() {
         guard let audioURL else { return }
+        renderTask?.cancel()
         running = true
         progress = 0
         error = nil
-        let base = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let rawBase = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "\(audioURL.deletingPathExtension().lastPathComponent) promo"
             : "\(title.trimmingCharacters(in: .whitespacesAndNewlines)) promo"
-        let outURL = Exporter.freeURL(in: destinationFolder, base: base, ext: "mp4")
+        // Strip leading dots so DropQueue.scan() (.skipsHiddenFiles) never ignores the generated reel.
+        let safeBase = String(rawBase.drop(while: { $0 == "." })).trimmingCharacters(in: .whitespacesAndNewlines)
+        let outURL = Exporter.freeURL(in: destinationFolder, base: safeBase.isEmpty ? "Promo reel" : safeBase, ext: "mp4")
         let opts = AudioReelOptions(
             audioURL: audioURL,
             coverURL: coverURL,
@@ -514,16 +537,23 @@ private struct AudioReelSheet: View {
             startTime: startTime,
             duration: duration
         )
-        Task {
+        renderTask = Task {
             do {
                 let rendered = try await AudioReelGenerator.generate(opts, to: outURL) { p in
                     Task { @MainActor in progress = p }
                 }
+                guard !Task.isCancelled else { return }
                 running = false
+                renderTask = nil
                 onCreated(rendered)
                 dismiss()
-            } catch {
+            } catch is CancellationError {
                 running = false
+                renderTask = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                running = false
+                renderTask = nil
                 self.error = error.localizedDescription
             }
         }

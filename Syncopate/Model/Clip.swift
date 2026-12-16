@@ -99,7 +99,8 @@ struct ClipEdit: Codable, Sendable, Hashable {
 
     /// Same values the Audio tab's Studio / Club segment sets.
     mutating func apply(_ p: Preset) {
-        blend = p.club ? UserDefaults.standard.object(forKey: Prefs.clubBlend) as? Double ?? 0.15 : 0
+        let studio = UserDefaults.standard.object(forKey: Prefs.studioBlend) as? Double ?? 0
+        blend = p.club ? UserDefaults.standard.object(forKey: Prefs.clubBlend) as? Double ?? 0.15 : studio
         loudness = p.loudness
         fx = p.fx
         captionStyle = p.captionStyle
@@ -108,18 +109,26 @@ struct ClipEdit: Codable, Sendable, Hashable {
 
     /// Applies a `.syncopatepreset` StylePack while keeping clip-specific trims, sync nudge, captions text, and reframe.
     mutating func apply(_ pack: StylePack) {
-        blend = pack.blend
-        loudness = pack.loudness
-        truePeak = pack.truePeak
+        func clamp(_ v: Double, _ lo: Double, _ hi: Double, fallback: Double) -> Double {
+            v.isFinite ? min(hi, max(lo, v)) : fallback
+        }
+        blend = clamp(pack.blend, 0, 1, fallback: 0)
+        loudness = ["-14", "-12", "raw"].contains(pack.loudness) ? pack.loudness : "-14"
+        truePeak = clamp(pack.truePeak, -3.0, -0.1, fallback: -1.0)
         fx = pack.fx
         fxFromDrop = pack.fxFromDrop
-        fxIntensity = pack.fxIntensity
-        fxSpeed = pack.fxSpeed
+        fxIntensity = clamp(pack.fxIntensity, 0, 1, fallback: 0.75)
+        fxSpeed = clamp(pack.fxSpeed, 0.25, 4.0, fallback: 1.0)
         captionStyle = pack.captionStyle
         captionPosition = pack.captionPosition
-        captionSize = pack.captionSize
-        trackID = pack.trackID
-        watermark = pack.watermark
+        captionSize = clamp(pack.captionSize, 0.7, 1.3, fallback: 1.0)
+        var tid = pack.trackID
+        tid.startTime = nil  // auto-align Track ID timing to the target clip rather than stale source timestamps
+        tid.duration = clamp(tid.duration, 0.8, 12.0, fallback: 4.0)
+        trackID = tid
+        var wm = pack.watermark
+        wm.opacity = clamp(wm.opacity, 0.2, 1.0, fallback: 0.72)
+        watermark = wm
     }
 
     var fxTrackCount: Int { FXClip.trackCount(in: fxClips) }

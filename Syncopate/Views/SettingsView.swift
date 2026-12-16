@@ -29,11 +29,17 @@ struct SettingsView: View {
     @AppStorage(Prefs.dictionary) private var dictionary = Prefs.defaultDictionary
     // Hook Coach
     @AppStorage(Prefs.hookCoachEngine) private var coachEngine = HookCoach.Engine.localCLI.rawValue
-    @AppStorage(Prefs.hookCoachModel) private var coachModel = ""
+    @AppStorage(Prefs.hookCoachOllamaModel) private var coachOllamaModel = ""
+    @AppStorage(Prefs.hookCoachAnthropicModel) private var coachAnthropicModel = ""
+    @AppStorage(Prefs.hookCoachOpenAIModel) private var coachOpenAIModel = ""
     @AppStorage(Prefs.hookCoachVoice) private var coachVoice = Prefs.defaultVoiceRules
     @State private var anthropicKey = ""
     @State private var openaiKey = ""
+    @State private var hasAnthropicKey = false
+    @State private var hasOpenAIKey = false
+    @State private var detectedLocalCLIs: [(name: String, url: URL)] = []
     @State private var keySavedMessage: String?
+    @State private var diagResetTask: Task<Void, Never>?
     // Appearance
     @AppStorage(Prefs.colorScheme) private var colorScheme = "dark"
     @AppStorage(Prefs.safeZones) private var safeZones = "ig"
@@ -165,47 +171,68 @@ struct SettingsView: View {
         labeled("Engine") {
             EditorSegments(options: HookCoach.Engine.allCases.map { ($0.rawValue, $0.title) }, selection: $coachEngine)
         }
+        .onAppear { refreshCoachStatus() }
+        .onChange(of: coachEngine) { _, _ in
+            keySavedMessage = nil
+            refreshCoachStatus()
+        }
         if engine == .localCLI {
-            let detected = HookCoach.detectLocalCLIs()
-            Text(detected.isEmpty
+            Text(detectedLocalCLIs.isEmpty
                  ? "No local CLI detected. Install claude, codex, gemini, or ollama — or switch to Anthropic/OpenAI API."
-                 : "Detected local CLI: \(detected.map(\.name).joined(separator: ", ")) (uses \(detected[0].name) first).")
+                 : "Detected local CLI: \(detectedLocalCLIs.map(\.name).joined(separator: ", ")) (uses \(detectedLocalCLIs[0].name) first).")
                 .font(Theme.Fonts.body(12.5))
-                .foregroundStyle(detected.isEmpty ? Theme.amber : Theme.mint)
-            GlassField(label: "Optional Ollama model (blank = llama3.2)", text: $coachModel)
+                .foregroundStyle(detectedLocalCLIs.isEmpty ? Theme.amber : Theme.mint)
+            GlassField(label: "Optional Ollama model (blank = llama3.2)", text: $coachOllamaModel)
         } else {
-            let account = engine == .anthropic ? "anthropic" : "openai"
-            let hasSaved = HookCoach.Keychain.load(account: account) != nil
+            let isAnthropic = engine == .anthropic
+            let account = isAnthropic ? "anthropic" : "openai"
+            let hasSaved = isAnthropic ? hasAnthropicKey : hasOpenAIKey
+            let rawInput = isAnthropic ? anthropicKey : openaiKey
+            let canSave = !rawInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             VStack(alignment: .leading, spacing: 8) {
                 Text("\(engine.title) Key (stored locally in macOS Keychain)")
                     .font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.slate)
                 HStack(spacing: 8) {
                     SecureField(hasSaved ? "Saved in Keychain (paste to replace)" : "Paste API key…",
-                                text: engine == .anthropic ? $anthropicKey : $openaiKey)
+                                text: isAnthropic ? $anthropicKey : $openaiKey)
                         .editorInput()
                         .font(Theme.Fonts.mono(12))
-                    EditorButton(title: "Save Key") {
-                        let raw = engine == .anthropic ? anthropicKey : openaiKey
-                        HookCoach.Keychain.save(key: raw, account: account)
-                        if engine == .anthropic { anthropicKey = "" } else { openaiKey = "" }
-                        keySavedMessage = "Saved in Keychain"
+                    EditorButton(title: "Save Key", disabled: !canSave) {
+                        let ok = HookCoach.Keychain.save(key: rawInput, account: account)
+                        if ok {
+                            if isAnthropic { anthropicKey = ""; hasAnthropicKey = true }
+                            else { openaiKey = ""; hasOpenAIKey = true }
+                            keySavedMessage = "Saved in Keychain"
+                        } else {
+                            keySavedMessage = "Could not save to Keychain"
+                        }
                     }
                     if hasSaved {
                         EditorButton(title: "Remove") {
                             HookCoach.Keychain.delete(account: account)
+                            if isAnthropic { hasAnthropicKey = false } else { hasOpenAIKey = false }
                             keySavedMessage = "Removed from Keychain"
                         }
                     }
                 }
                 if let msg = keySavedMessage {
-                    Text(msg).font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.mint)
+                    Text(msg)
+                        .font(Theme.Fonts.body(11.5))
+                        .foregroundStyle(msg.contains("Could not") ? Theme.red : Theme.mint)
                 }
             }
-            GlassField(label: "Optional model override (blank = default)", text: $coachModel)
+            GlassField(label: "Optional model override (blank = default)",
+                       text: isAnthropic ? $coachAnthropicModel : $coachOpenAIModel)
         }
         GlassField(label: "Voice & hook rules", text: $coachVoice)
         Text("Local-first: runs directly via your local CLI or your own API key. Syncopate has no backend or subscription.")
             .font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
+    }
+
+    private func refreshCoachStatus() {
+        detectedLocalCLIs = HookCoach.detectLocalCLIs()
+        hasAnthropicKey = HookCoach.Keychain.load(account: "anthropic") != nil
+        hasOpenAIKey = HookCoach.Keychain.load(account: "openai") != nil
     }
 
     @ViewBuilder private var appearance: some View {
@@ -225,8 +252,10 @@ struct SettingsView: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(Self.diagnostics(), forType: .string)
                 copiedDiagnostics = true
-                Task {
+                diagResetTask?.cancel()
+                diagResetTask = Task {
                     try? await Task.sleep(for: .seconds(2.5))
+                    guard !Task.isCancelled else { return }
                     copiedDiagnostics = false
                 }
             }

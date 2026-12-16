@@ -45,4 +45,13 @@ import Testing
     #expect(throws: HookCoachError.self) {
         _ = try HookCoach.parseResponse("   ")
     }
+
+    // Prose containing unrelated braces must not break balanced JSON scanning.
+    let withProseBraces = """
+    Note: {tempo} was 128 BPM.
+    {"hooks": ["Wait for bar 5", "Studio bounce test", "Why this synth cuts"], "caption": "Out Friday."}
+    """
+    let r3 = try HookCoach.parseResponse(withProseBraces)
+    #expect(r3.hooks.count == 3)
+    #expect(r3.caption == "Out Friday.")
 }

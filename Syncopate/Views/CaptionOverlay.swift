@@ -75,19 +75,21 @@ struct TrackIDOverlay: View {
         GeometryReader { g in
             if vis.opacity > 0.005 {
                 let s = g.size.width / 1080
+                // Fixed high-contrast sRGB accent so preview and ImageRenderer export match identically across Light/Dark Mode.
+                let cardAccent = Color(red: 0.47, green: 0.74, blue: 1.0)
                 let cleanTitle = card.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 let cleanArtist = card.artist.trimmingCharacters(in: .whitespacesAndNewlines)
                 let cleanLabel = card.label.trimmingCharacters(in: .whitespacesAndNewlines)
                 HStack(spacing: 18 * s) {
                     RoundedRectangle(cornerRadius: 2 * s)
-                        .fill(Theme.accent)
+                        .fill(cardAccent)
                         .frame(width: 6 * s)
                     VStack(alignment: .leading, spacing: 6 * s) {
                         HStack(spacing: 10 * s) {
                             Text("TRACK ID")
                                 .font(.system(size: 20 * s, weight: .bold, design: .monospaced))
                                 .tracking(1.6 * s)
-                                .foregroundStyle(Theme.accent)
+                                .foregroundStyle(cardAccent)
                             if !cleanLabel.isEmpty {
                                 Text(cleanLabel.uppercased())
                                     .font(.system(size: 19 * s, weight: .semibold, design: .monospaced))
@@ -118,8 +120,8 @@ struct TrackIDOverlay: View {
                 .frame(maxWidth: g.size.width * 0.78, alignment: .leading)
                 .offset(x: -CGFloat(vis.slide) * 48 * s)
                 .opacity(vis.opacity)
-                // Positioned above IG (1500) & TikTok (1440) bottom caption chrome and clear of right-side actions.
-                .position(x: g.size.width * 0.44, y: g.size.height / 1920 * 1290)
+                // Positioned cleanly above default lower captions (1290), IG/TikTok bottom chrome, and clear of right actions.
+                .position(x: g.size.width * 0.44, y: g.size.height / 1920 * 1070)
             }
         }
         .allowsHitTesting(false)
@@ -135,7 +137,9 @@ struct WatermarkOverlay: View {
         GeometryReader { g in
             if watermark.enabled && !handle.isEmpty {
                 let s = g.size.width / 1080
-                let padX = 54 * s
+                let leadingPad = 54 * s
+                // Pull bottom-right inward to clear Instagram (x >= 950) & TikTok (x >= 930) right-side action buttons.
+                let trailingPad = (watermark.corner == .bottomRight ? 172 : 54) * s
                 let topY = g.size.height / 1920 * 246
                 let bottomY = g.size.height / 1920 * 1385
                 let isLeading = watermark.corner == .topLeft || watermark.corner == .bottomLeft
@@ -145,7 +149,9 @@ struct WatermarkOverlay: View {
                     .tracking(0.8 * s)
                     .foregroundStyle(.white.opacity(min(max(watermark.opacity, 0.15), 1.0)))
                     .shadow(color: .black.opacity(0.65), radius: 8 * s, y: 2 * s)
-                    .frame(maxWidth: g.size.width - padX * 2, alignment: isLeading ? .leading : .trailing)
+                    .padding(.leading, leadingPad)
+                    .padding(.trailing, trailingPad)
+                    .frame(width: g.size.width, alignment: isLeading ? .leading : .trailing)
                     .position(x: g.size.width / 2, y: isTop ? topY : bottomY)
             }
         }

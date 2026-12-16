@@ -413,12 +413,21 @@ final class Playback {
             let trackID = edit.trackID
             let trackStart = trackID.startTime ?? (trimIn + 0.4)
             let watermark = edit.watermark
+            // Render static watermark once so frames with only a watermark don't invoke ImageRenderer 1800 times.
+            let staticWatermarkCG: CGImage? = watermark.hasContent ? {
+                let r = ImageRenderer(content: WatermarkOverlay(watermark: watermark).frame(width: size.width, height: size.height))
+                r.scale = 1
+                return r.cgImage
+            }() : nil
             overlay = { @MainActor @Sendable t in
                 let hasCap = !edit.captions.isEmpty && Captions.active(in: edit.captions, style: edit.captionStyle, at: t) != nil
                 let hasHook = !hookText.isEmpty && HookBannerOverlay.opacity(trimIn: trimIn, at: t) > 0.005
                 let hasTrackID = trackID.hasContent && TrackIDCard.visibility(at: t, start: trackStart, duration: trackID.duration).opacity > 0.005
                 let hasWatermark = watermark.hasContent
                 guard hasCap || hasHook || hasTrackID || hasWatermark else { return nil }
+                if !hasCap && !hasHook && !hasTrackID, let cached = staticWatermarkCG {
+                    return cached
+                }
                 let view = ZStack {
                     if hasCap {
                         CaptionOverlay(lines: edit.captions, style: edit.captionStyle, position: edit.captionPosition,
@@ -495,6 +504,7 @@ final class Playback {
         guard composition != nil else { return }
         if dir == 0 {
             player.pause()
+            settleLiveMixIfNeeded()
             return
         }
         if looping && dir < 0 {

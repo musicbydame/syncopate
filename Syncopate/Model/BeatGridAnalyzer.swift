@@ -70,7 +70,7 @@ enum BeatGridAnalyzer {
         }
         func period(_ bpm: Double) -> Double { 60 * fps / bpm }
 
-        guard minBPM <= maxBPM else { return nil }
+        guard minBPM > 0, minBPM <= maxBPM else { return nil }
         let scores = stride(from: minBPM, through: maxBPM, by: 0.5).map { ($0, comb(period($0), phaseStep: 1).score) }
         guard var (bpm, top) = scores.max(by: { $0.1 < $1.1 }), top > 0.15 else { return nil }
         // Half-time scores the same on a pure on-beat pattern; prefer the double tempo when it is nearly as strong (e.g. 174 DnB).

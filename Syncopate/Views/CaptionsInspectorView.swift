@@ -10,6 +10,8 @@ struct CaptionsInspectorView: View {
     var clip: Clip
 
     @State private var job: Task<Void, Never>?
+    @State private var isolateToken: UUID?
+    @State private var hasDemucs = false
     private var run: DropQueue.CaptionRun? { queue.captionRuns[clip.id] }
     private var busy: Bool { job != nil || run != nil || isolating }
     @State private var isolating = false
@@ -33,7 +35,8 @@ struct CaptionsInspectorView: View {
             styleGroup
             layoutGroup
         }
-        .onChange(of: clip.id) { _, _ in job?.cancel(); job = nil; isolating = false; isolatedMethod = nil; error = nil; lyricsInput = "" }
+        .onAppear { hasDemucs = VocalIsolator.demucsCLI != nil }
+        .onChange(of: clip.id) { _, _ in job?.cancel(); job = nil; isolateToken = nil; isolating = false; isolatedMethod = nil; error = nil; lyricsInput = "" }
         .onChange(of: lyricsKey, initial: true) { _, k in lyrics = (UserDefaults.standard.dictionary(forKey: Prefs.lyrics) as? [String: String])?[k] }
     }
 
@@ -98,7 +101,7 @@ struct CaptionsInspectorView: View {
                 } else {
                     EditorButton(title: "Isolate Vocals", systemImage: "waveform.and.mic") { isolateVocals() }
                         .disabled(!clip.isLinked)
-                        .help(VocalIsolator.demucsCLI != nil
+                        .help(hasDemucs
                               ? "Isolates vocals locally using Demucs AI (with instant vDSP fallback)"
                               : "Isolates center vocals locally using built-in vDSP Center-Vocal Focus")
                     EditorButton(title: "Stem…") { pickStem() }.disabled(!clip.isLinked)
@@ -238,20 +241,30 @@ struct CaptionsInspectorView: View {
         }
     }
 
-    private func cancel() { job?.cancel(); job = nil; isolating = false; queue.cancelCaptions(clip.id) }
+    private func cancel() { job?.cancel(); job = nil; isolateToken = nil; isolating = false; queue.cancelCaptions(clip.id) }
 
     private func isolateVocals() {
         guard let masterPath = clip.analysis?.masterPath else { return }
         let masterURL = URL(fileURLWithPath: masterPath)
         let clipID = clip.id
+        let winStart = (clip.analysis?.offset ?? 0) + clip.edit.nudge
+        let winDur = clip.duration ?? 30
+        let token = UUID()
         error = nil
         isolating = true
+        isolateToken = token
         job?.cancel()
         job = Task {
-            defer { isolating = false; job = nil }
+            defer {
+                if isolateToken == token {
+                    isolating = false
+                    job = nil
+                    isolateToken = nil
+                }
+            }
             do {
-                let res = try await VocalIsolator.isolateToCache(from: masterURL)
-                guard !Task.isCancelled else { return }
+                let res = try await VocalIsolator.isolateToCache(from: masterURL, targetWindow: (start: winStart, duration: winDur))
+                guard !Task.isCancelled, isolateToken == token else { return }
                 isolatedMethod = res.method.rawValue
                 queue.updateEdit(clipID) {
                     $0.vocalPath = res.url.path
@@ -261,6 +274,7 @@ struct CaptionsInspectorView: View {
             } catch is CancellationError {
                 return
             } catch {
+                guard !Task.isCancelled, isolateToken == token else { return }
                 self.error = ErrorFix(error.localizedDescription, fix: "Retry") { isolateVocals() }
             }
         }
@@ -424,7 +438,6 @@ private struct LineRow: View {
                 }
                 .buttonStyle(.plain).accessibilityLabel(String(format: "Jump to %.2f s", line.start)).help("Jump to line")
                 LineField(line: line, focused: focused) { replace($0) }
-                    .onTapGesture { queue.selectCaption(line.id) }
                 Button { remove(line) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
                     .buttonStyle(.plain).foregroundStyle(Theme.faint).iconLabel("Delete line")
             }

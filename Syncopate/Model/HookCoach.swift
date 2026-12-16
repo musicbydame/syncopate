@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import os
 
 /// Generated Trial Reel A/B/C hooks plus a ready-to-post social caption.
 struct HookCoachResult: Codable, Hashable, Sendable {
@@ -10,7 +11,9 @@ struct HookCoachResult: Codable, Hashable, Sendable {
 enum HookCoachError: LocalizedError {
     case noLocalCLI
     case missingAPIKey(String)
+    case invalidModelName
     case processFailed(String)
+    case timedOut
     case apiError(String)
     case invalidResponse
 
@@ -20,8 +23,12 @@ enum HookCoachError: LocalizedError {
             "No local AI CLI found (claude, codex, gemini, or ollama). Install one or add an API key in Settings → Hook Coach."
         case .missingAPIKey(let provider):
             "Add your \(provider) API key in Settings → Hook Coach first."
+        case .invalidModelName:
+            "Model name cannot start with '-'."
         case .processFailed(let msg):
             "Local CLI failed: \(msg)"
+        case .timedOut:
+            "Local CLI timed out after 45 s. Try again or switch provider in Settings."
         case .apiError(let msg):
             "API request failed: \(msg)"
         case .invalidResponse:
@@ -104,19 +111,9 @@ enum HookCoach {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw HookCoachError.invalidResponse }
 
-        // 1. Try extracting the outermost JSON object `{ ... }`.
-        if let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}"), start < end {
-            let slice = String(trimmed[start...end])
-            if let data = slice.data(using: .utf8),
-               let decoded = try? JSONDecoder().decode(HookCoachResult.self, from: data) {
-                let cleanHooks = decoded.hooks
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                let cleanCaption = decoded.caption.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !cleanHooks.isEmpty {
-                    return HookCoachResult(hooks: Array(cleanHooks.prefix(3)), caption: cleanCaption)
-                }
-            }
+        // 1. Try decoding JSON candidates (fenced block first, then balanced `{ ... }` scan).
+        if let decoded = decodeJSONCandidate(trimmed) {
+            return decoded
         }
 
         // 2. Fallback: extract numbered/bulleted lines when a small local model ignores JSON.
@@ -136,6 +133,50 @@ enum HookCoach {
         }
         guard !hooks.isEmpty else { throw HookCoachError.invalidResponse }
         return HookCoachResult(hooks: hooks, caption: captionLines.filter { !$0.isEmpty }.joined(separator: "\n"))
+    }
+
+    private static func decodeJSONCandidate(_ text: String) -> HookCoachResult? {
+        func tryDecode(_ slice: Substring) -> HookCoachResult? {
+            guard let data = String(slice).data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(HookCoachResult.self, from: data) else { return nil }
+            let cleanHooks = decoded.hooks
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard !cleanHooks.isEmpty else { return nil }
+            return HookCoachResult(hooks: Array(cleanHooks.prefix(3)),
+                                   caption: decoded.caption.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        // Scan every `{` with brace-depth matching (ignoring strings) so prose braces never break parsing.
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            if text[idx] == "{" {
+                var depth = 0
+                var inString = false
+                var escaped = false
+                var j = idx
+                while j < text.endIndex {
+                    let ch = text[j]
+                    if inString {
+                        if escaped { escaped = false }
+                        else if ch == "\\" { escaped = true }
+                        else if ch == "\"" { inString = false }
+                    } else {
+                        if ch == "\"" { inString = true }
+                        else if ch == "{" { depth += 1 }
+                        else if ch == "}" {
+                            depth -= 1
+                            if depth == 0 {
+                                if let res = tryDecode(text[idx...j]) { return res }
+                                break
+                            }
+                        }
+                    }
+                    j = text.index(after: j)
+                }
+            }
+            idx = text.index(after: idx)
+        }
+        return nil
     }
 
     private static func stripListPrefix(_ line: String) -> String? {
@@ -171,29 +212,69 @@ enum HookCoach {
     /// Generates 3 hooks and a caption using the user's configured engine.
     static func generate(context: Context, engine: Engine, preferredModel: String = "") async throws -> HookCoachResult {
         let prompt = buildPrompt(context)
+        let modelTrimmed = preferredModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if modelTrimmed.hasPrefix("-") { throw HookCoachError.invalidModelName }
         let raw: String
         switch engine {
         case .localCLI:
-            raw = try await runLocalCLI(prompt: prompt, preferredModel: preferredModel)
+            raw = try await runLocalCLI(prompt: prompt, preferredModel: modelTrimmed)
         case .anthropic:
             guard let key = Keychain.load(account: "anthropic"), !key.isEmpty else {
                 throw HookCoachError.missingAPIKey("Anthropic")
             }
-            let model = preferredModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? "claude-sonnet-4-20250514" : preferredModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let model = modelTrimmed.isEmpty ? "claude-sonnet-4-20250514" : modelTrimmed
             raw = try await callAnthropic(prompt: prompt, apiKey: key, model: model)
         case .openai:
             guard let key = Keychain.load(account: "openai"), !key.isEmpty else {
                 throw HookCoachError.missingAPIKey("OpenAI")
             }
-            let model = preferredModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? "gpt-4o-mini" : preferredModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let model = modelTrimmed.isEmpty ? "gpt-4o-mini" : modelTrimmed
             raw = try await callOpenAI(prompt: prompt, apiKey: key, model: model)
         }
         return try parseResponse(raw)
     }
 
     // MARK: Backends
+
+    private final class ProcessState: @unchecked Sendable {
+        struct Values {
+            var stdout = Data()
+            var stderr = Data()
+            var cancelled = false
+            var timedOut = false
+            var started = false
+            var finished = false
+        }
+        private let lock = OSAllocatedUnfairLock(initialState: Values())
+
+        func appendStdout(_ d: Data) { lock.withLock { if $0.stdout.count < 512_000 { $0.stdout.append(d) } } }
+        func appendStderr(_ d: Data) { lock.withLock { if $0.stderr.count < 128_000 { $0.stderr.append(d) } } }
+        func markStarted() -> Bool {
+            lock.withLock {
+                if $0.cancelled || $0.timedOut { return false }
+                $0.started = true
+                return true
+            }
+        }
+        func markCancelled() -> Bool {
+            lock.withLock {
+                $0.cancelled = true
+                return $0.started && !$0.finished
+            }
+        }
+        func markTimedOut() -> Bool {
+            lock.withLock {
+                $0.timedOut = true
+                return $0.started && !$0.finished
+            }
+        }
+        func finish() -> Values {
+            lock.withLock {
+                $0.finished = true
+                return $0
+            }
+        }
+    }
 
     private static func runLocalCLI(prompt: String, preferredModel: String) async throws -> String {
         let clis = detectLocalCLIs()
@@ -203,46 +284,94 @@ enum HookCoach {
         case "claude":
             args = ["-p", prompt]
         case "codex":
-            args = ["exec", prompt]
+            args = ["exec", "--skip-git-repo-check", "--", prompt]
         case "gemini":
             args = ["-p", prompt]
         case "ollama":
-            let model = preferredModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? "llama3.2" : preferredModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let model = preferredModel.isEmpty ? "llama3.2" : preferredModel
             args = ["run", model, prompt]
         default:
             args = [prompt]
         }
 
-        return try await withCheckedThrowingContinuation { cont in
-            let proc = Process()
-            proc.executableURL = picked.url
-            proc.arguments = args
-            var env = ProcessInfo.processInfo.environment
-            let extra = "/opt/homebrew/bin:/usr/local/bin:\(Prefs.home)/.local/bin"
-            env["PATH"] = extra + ":" + (env["PATH"] ?? "/usr/bin:/bin")
-            proc.environment = env
+        let proc = Process()
+        proc.executableURL = picked.url
+        proc.arguments = args
+        proc.currentDirectoryURL = FileManager.default.temporaryDirectory
+        var env = ProcessInfo.processInfo.environment
+        let extra = "/opt/homebrew/bin:/usr/local/bin:\(Prefs.home)/.local/bin"
+        env["PATH"] = extra + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+        proc.environment = env
 
-            let outPipe = Pipe()
-            let errPipe = Pipe()
-            proc.standardOutput = outPipe
-            proc.standardError = errPipe
-            proc.standardInput = FileHandle.nullDevice
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        proc.standardInput = FileHandle.nullDevice
 
-            proc.terminationHandler = { p in
-                let out = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                let err = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                if p.terminationStatus == 0, !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    cont.resume(returning: out)
-                } else {
-                    let msg = err.trimmingCharacters(in: .whitespacesAndNewlines)
-                    cont.resume(throwing: HookCoachError.processFailed(msg.isEmpty ? "exit \(p.terminationStatus)" : String(msg.prefix(200))))
+        let state = ProcessState()
+        outPipe.fileHandleForReading.readabilityHandler = { h in
+            let chunk = h.availableData
+            if chunk.isEmpty { h.readabilityHandler = nil } else { state.appendStdout(chunk) }
+        }
+        errPipe.fileHandleForReading.readabilityHandler = { h in
+            let chunk = h.availableData
+            if chunk.isEmpty { h.readabilityHandler = nil } else { state.appendStderr(chunk) }
+        }
+
+        let timeoutTask = Task {
+            try? await Task.sleep(for: .seconds(45))
+            if !Task.isCancelled, state.markTimedOut(), proc.isRunning {
+                proc.terminate()
+            }
+        }
+        defer { timeoutTask.cancel() }
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                proc.terminationHandler = { p in
+                    outPipe.fileHandleForReading.readabilityHandler = nil
+                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    let remOut = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    let remErr = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    if !remOut.isEmpty { state.appendStdout(remOut) }
+                    if !remErr.isEmpty { state.appendStderr(remErr) }
+                    let snap = state.finish()
+                    if snap.cancelled {
+                        cont.resume(throwing: CancellationError())
+                    } else if snap.timedOut {
+                        cont.resume(throwing: HookCoachError.timedOut)
+                    } else {
+                        let out = String(decoding: snap.stdout, as: UTF8.self)
+                        let err = String(decoding: snap.stderr, as: UTF8.self)
+                        if p.terminationStatus == 0, !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            cont.resume(returning: out)
+                        } else {
+                            let msg = err.trimmingCharacters(in: .whitespacesAndNewlines)
+                            cont.resume(throwing: HookCoachError.processFailed(msg.isEmpty ? "exit \(p.terminationStatus)" : String(msg.prefix(200))))
+                        }
+                    }
+                }
+                guard state.markStarted() else {
+                    outPipe.fileHandleForReading.readabilityHandler = nil
+                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    proc.terminationHandler = nil
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                do {
+                    try proc.run()
+                } catch {
+                    outPipe.fileHandleForReading.readabilityHandler = nil
+                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    proc.terminationHandler = nil
+                    _ = state.finish()
+                    cont.resume(throwing: HookCoachError.processFailed(error.localizedDescription))
                 }
             }
-            do {
-                try proc.run()
-            } catch {
-                cont.resume(throwing: HookCoachError.processFailed(error.localizedDescription))
+        } onCancel: {
+            if state.markCancelled(), proc.isRunning {
+                proc.terminate()
             }
         }
     }
@@ -308,10 +437,12 @@ enum HookCoach {
     enum Keychain {
         private static let service = "com.syncopate.app.hookcoach"
 
-        static func save(key: String, account: String) {
-            delete(account: account)
+        /// Saves a non-empty API key into macOS Keychain; never deletes an existing key if `key` is empty.
+        @discardableResult
+        static func save(key: String, account: String) -> Bool {
             let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !clean.isEmpty, let data = clean.data(using: .utf8) else { return }
+            guard !clean.isEmpty, let data = clean.data(using: .utf8) else { return false }
+            delete(account: account)
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: service,
@@ -319,7 +450,7 @@ enum HookCoach {
                 kSecValueData as String: data,
                 kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked,
             ]
-            SecItemAdd(query as CFDictionary, nil)
+            return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
         }
 
         static func load(account: String) -> String? {

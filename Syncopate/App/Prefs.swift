@@ -41,7 +41,9 @@ enum Prefs {
 
     // Hook Coach (local CLI or BYO API key in Keychain)
     static let hookCoachEngine = "hookCoachEngine"
-    static let hookCoachModel = "hookCoachModel"
+    static let hookCoachOllamaModel = "hookCoachOllamaModel"
+    static let hookCoachAnthropicModel = "hookCoachAnthropicModel"
+    static let hookCoachOpenAIModel = "hookCoachOpenAIModel"
     static let hookCoachVoice = "hookCoachVoice"
 
     // Appearance

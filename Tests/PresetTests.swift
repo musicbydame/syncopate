@@ -41,18 +41,32 @@ import Testing
     target.captions = [Captions.manual("Drop incoming", at: 6.0)]
     target.apply(decoded)
 
-    // Style fields applied:
+    // Style fields applied (with clip-specific Track ID startTime auto-cleared):
     #expect(target.blend == 0.22)
     #expect(target.loudness == "-12")
     #expect(target.fx == [.zoom, .flash])
     #expect(target.captionStyle == .punch)
-    #expect(target.trackID == source.trackID)
+    #expect(target.trackID.artist == source.trackID.artist)
+    #expect(target.trackID.title == source.trackID.title)
+    #expect(target.trackID.startTime == nil)
     #expect(target.watermark == source.watermark)
     // Clip-specific fields preserved:
     #expect(target.trimIn == 4.2)
     #expect(target.trimOut == 21.5)
     #expect(target.nudge == 0.03)
     #expect(target.captions.count == 1)
+
+    // Out-of-range / NaN fields in an imported pack are safely clamped.
+    var bad = decoded
+    bad.blend = .nan
+    bad.captionSize = 9.0
+    bad.watermark.opacity = -0.5
+    bad.trackID.duration = 0.01
+    target.apply(bad)
+    #expect(target.blend == 0)
+    #expect(target.captionSize == 1.3)
+    #expect(target.watermark.opacity == 0.2)
+    #expect(target.trackID.duration == 0.8)
 }
 
 @Test func trackIDVisibilityAnimatesInHoldsAndFadesOut() {

@@ -30,4 +30,23 @@ import Testing
     #expect(xmlString.contains(#"lane="-1""#))
     #expect(xmlString.contains(#"value="Bass &amp; Kick &lt;Drop&gt;""#))
     #expect(xmlString.contains(#"name="Club &amp; Set &lt;1&gt;""#))
+    // Zero-duration elements must never be emitted.
+    #expect(!xmlString.contains(#"duration="0/3000s""#))
+}
+
+@Test func fcpxmlDeconflictsOverlappingAudioLanesAcrossSpineItems() throws {
+    var project = Project()
+    project.clips = [
+        TrackClip(path: "/tmp/a.mov", track: 0, start: 0.0, sourceIn: 0.0, length: 2.0, sourceDuration: 5.0, hasVideo: true),
+        TrackClip(path: "/tmp/b.mov", track: 0, start: 2.0, sourceIn: 0.0, length: 2.0, sourceDuration: 5.0, hasVideo: true),
+        // Continuous master audio spans both spine items (0..4 s) -> lane -1
+        TrackClip(path: "/tmp/master.wav", track: 1, start: 0.0, sourceIn: 0.0, length: 4.0, sourceDuration: 10.0, hasVideo: false),
+        // Second audio clip starts under spine 1 (2..3 s) while master is still active -> must get lane -2, not collide on -1!
+        TrackClip(path: "/tmp/sfx.wav", track: 2, start: 2.0, sourceIn: 0.0, length: 1.0, sourceDuration: 2.0, hasVideo: false),
+    ]
+    let xml = FCPXMLExporter.generate(project: project, name: "MultiAudio", fps: 30)
+    _ = try XMLDocument(xmlString: xml, options: [])
+    #expect(xml.contains(#"lane="-1""#))
+    #expect(xml.contains(#"lane="-2""#))
+    #expect(!xml.contains(#"duration="0/3000s""#))
 }

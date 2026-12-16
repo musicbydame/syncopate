@@ -202,7 +202,8 @@ enum AudioSyncEngine {
         let minOverlap = max(1, min(s.count, m.count) / 2)
         var best = -Float.infinity, bestLag = 0
         for lag in -(s.count - minOverlap)...max(-(s.count - minOverlap), m.count - minOverlap) {
-            let v = r[lag >= 0 ? lag : n + lag]
+            // abs handles 180°-inverted PA/mic polarity consistently across coarse, refine, and ncc stages.
+            let v = abs(r[lag >= 0 ? lag : n + lag])
             if v > best { best = v; bestLag = lag }
         }
         // Normalize inverse-DFT amplitude by FFT size `n` so chunks with smaller tail FFTs compare fairly.
@@ -236,7 +237,7 @@ enum AudioSyncEngine {
 
         var scores = [Float](repeating: -.infinity, count: 2 * w + 1)
         for k in -w...w where b0 + k >= 0 {
-            scores[k + w] = vDSP.dot(sv, m48[(b0 + k)..<(b0 + k + len)])
+            scores[k + w] = abs(vDSP.dot(sv, m48[(b0 + k)..<(b0 + k + len)]))
         }
         let bi = scores.indices.max { scores[$0] < scores[$1] }!
         var delta = 0.0

@@ -45,6 +45,7 @@ final class DropQueue {
     func undo() {
         guard let id = selection, let i = clips.firstIndex(where: { $0.id == id }),
               var stack = undoStacks[id], let prev = stack.popLast() else { return }
+        dragBaseline.removeValue(forKey: id)
         undoStacks[id] = stack
         redoStacks[id, default: []].append(clips[i].edit)
         clips[i].edit = prev
@@ -54,10 +55,17 @@ final class DropQueue {
     func redo() {
         guard let id = selection, let i = clips.firstIndex(where: { $0.id == id }),
               var stack = redoStacks[id], let next = stack.popLast() else { return }
+        dragBaseline.removeValue(forKey: id)
         redoStacks[id] = stack
         undoStacks[id, default: []].append(clips[i].edit)
         clips[i].edit = next
         if let a = clips[i].analysis { ClipPipeline.save(.init(analysis: a, edit: next), for: id) }
+    }
+
+    /// Triggers an immediate scan and selects a newly generated file (e.g. Audio-Only Promo Reel) once scanned.
+    func selectCreatedClip(_ url: URL) {
+        pendingSelect = url.standardizedFileURL
+        scan()
     }
 
     struct CaptionRun {
@@ -112,6 +120,9 @@ final class DropQueue {
         folder = url
         for id in Array(captionRuns.keys) { cancelCaptions(id) }
         captionErrors.removeAll()
+        undoStacks.removeAll()
+        redoStacks.removeAll()
+        dragBaseline.removeAll()
         clips = []
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
 
@@ -383,6 +394,9 @@ final class DropQueue {
     /// Removes a clip from the Drop Queue UI without touching the file on disk.
     func removeFromQueue(_ id: Clip.ID) {
         cancelCaptions(id)
+        undoStacks.removeValue(forKey: id)
+        redoStacks.removeValue(forKey: id)
+        dragBaseline.removeValue(forKey: id)
         dismissed.insert(id)
         withAnimation(Theme.Motion.short) {
             clips.removeAll { $0.id == id }
