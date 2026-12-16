@@ -1,32 +1,19 @@
 # Roadmap
 
-## Phase 6 — Public release (in progress)
+## Shipped in 3.2
 
-- SF Pro Condensed (the logo wordmark's face) app wide; no bundled fonts
-- Syncopate-only branding, bundle ID `com.syncopate.app`
-- Sparkle auto-updates with an appcast
-- VoiceOver labels, keyboard reach, Reduce Motion, hover tooltips
-- Named Editor projects, Open Recent, relink missing media
-- LICENSE, PRIVACY.md, Copy diagnostics
-- One-click presets: Studio session, DJ set moment, Track breakdown, Talking head
-- Errors that come with the action that fixes them
-- "Audio file" instead of "master" in the UI
+- Best Reel Cuts and Trial Reel A/B hook export
+- Platform presets (IG Reels, TikTok, YT Shorts, 4:5 Feed), Batch All export and AirDrop
+- Smart Reframe with on-device Vision subject tracking
+- Multicam Beat-Cut sync with live angle switching (`1`–`4`)
+- Track ID lower third, brand watermark and Style Packs
+- Audio-only promo reel with a beat-reactive visualizer
+- Hook & Caption Coach (local CLI or your own API key in the Keychain)
+- Editor safe zones and FCPXML 1.10 export
+- Vocal isolation (built-in center-vocal filter, or Demucs if installed)
 
-Deferred from Phase 6: Developer ID signing + notarization.
+## Next
 
-## Later
-
-### Platform export presets
-Reels, TikTok, Shorts, 4:5 feed, 1:1. People pick the platform, not the bitrate.
-
-### Headline features (ranked by value for effort)
-
-1. **Multicam sync.** Several phones on the same set lock to one audio file with the existing `AudioSyncEngine`, then the app cuts between angles on the beat grid.
-2. **Audio-only reel.** Bounce + cover art + animated waveform or spectrum → 9:16 reel with no footage. For snippet teasers.
-3. **Pick the best segment.** Choose the strongest 15, 30 or 60 s around the detected drop.
-4. **Smart reframe.** Vision subject tracking for 16:9 → 9:16 instead of a fixed center crop.
-5. **Drift correction for long clips.** Re-check the offset at several points so long DJ clips don't slip as the phone clock drifts.
-6. **Track ID card + watermark.** "Artist — Track [Label]" lower-third and a saved handle/logo preset.
-7. **Batch export + share.** Export every Ready clip at once; AirDrop to phone via the system share sheet.
-8. **Hand-off to other editors.** FCPXML / Premiere XML export.
-9. **Hook suggestions with your own API key** instead of a local `claude -p` CLI.
+- **Drift correction for long clips.** Re-check the offset at several points so long DJ clips don't slip as the phone clock drifts.
+- **1:1 export preset.**
+- **Developer ID signing and notarization**, so Gatekeeper stops warning on first launch.
