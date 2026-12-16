@@ -75,8 +75,10 @@ struct TrackClip: Codable, Identifiable, Hashable, Sendable {
 
     /// PiP center that tucks the frame into a corner (`cx`, `cy` are 0 or 1) with a 4% margin.
     func corner(_ cx: Double, _ cy: Double, canvas: CGSize) -> (x: Double, y: Double) {
-        let halfW = scale / 2, halfH = scale * canvas.width / aspect / canvas.height / 2
-        let mx = 0.04, my = 0.04 * canvas.width / canvas.height
+        let safeAspect = (aspect.isFinite && aspect > 0) ? aspect : (16.0 / 9.0)
+        let safeH = max(canvas.height, 1)
+        let halfW = scale / 2, halfH = scale * canvas.width / safeAspect / safeH / 2
+        let mx = 0.04, my = 0.04 * canvas.width / safeH
         return (cx == 0 ? mx + halfW : 1 - mx - halfW, cy == 0 ? my + halfH : 1 - my - halfH)
     }
     var name: String { URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent }

@@ -134,3 +134,14 @@ private func clip(_ track: Int, _ start: Double, _ length: Double) -> TrackClip 
     let rejected = !p.moveGroup(clips: [c], fx: [f], captions: [cap], by: 9, trackDelta: 0)  // clip would hit the blocker
     #expect(rejected && p == blocked)
 }
+
+@Test func cornerReturnsFiniteCoordinatesEvenWithZeroAspect() throws {
+    var c = TrackClip(path: "/tmp/a.mov", track: 1, start: 0, sourceIn: 0, length: 2, sourceDuration: 2, fill: false)
+    c.aspect = 0
+    let (x, y) = c.corner(1, 1, canvas: CGSize(width: 1080, height: 1920))
+    #expect(x.isFinite && y.isFinite)
+    c.x = x; c.y = y
+    var p = Project()
+    p.insert(c)
+    _ = try JSONEncoder().encode(p)
+}

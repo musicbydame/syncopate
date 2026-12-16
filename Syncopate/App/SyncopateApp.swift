@@ -310,9 +310,14 @@ struct SyncopateApp: App {
                 RecentProjectsMenu(editor: editor)
             }
             CommandGroup(replacing: .saveItem) {
-                Button("Save") { editor.saveNow() }.keyboardShortcut("s")
-                Button("Save As…") { editor.saveAs() }.keyboardShortcut("s", modifiers: [.command, .shift])
-                Button("Rename…") { editor.saveAs(rename: true) }
+                Button("Save") { if router.mode == .editor { editor.saveNow() } }
+                    .keyboardShortcut("s")
+                    .disabled(router.mode != .editor)
+                Button("Save As…") { if router.mode == .editor { editor.saveAs() } }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(router.mode != .editor)
+                Button("Rename…") { if router.mode == .editor { editor.saveAs(rename: true) } }
+                    .disabled(router.mode != .editor)
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("Undo") {

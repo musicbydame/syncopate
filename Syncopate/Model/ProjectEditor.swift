@@ -50,6 +50,8 @@ final class ProjectEditor {
     private(set) var url: URL?
     /// Clip sources not found on disk, rechecked on open and on every edit that touches clips.
     private(set) var missing: Set<String> = []
+    /// Non-nil when the last project autosave/save failed, so errors are never silently dropped.
+    private(set) var saveError: String?
     private(set) var recents: [URL] = (UserDefaults.standard.stringArray(forKey: ProjectEditor.recentsKey) ?? []).map(URL.init(fileURLWithPath:))
 
     private static let recentsKey = "editorRecentProjects"
@@ -144,14 +146,15 @@ final class ProjectEditor {
             var placed: [TrackClip] = []
             for url in urls {
                 let asset = AVURLAsset(url: url)
-                guard let (duration, tracks) = try? await asset.load(.duration, .tracks), duration.seconds > 0,
+                guard let (duration, tracks) = try? await asset.load(.duration, .tracks),
+                      duration.seconds.isFinite, duration.seconds > 0,
                       tracks.contains(where: { $0.mediaType == .video || $0.mediaType == .audio }) else { continue }
                 var c = TrackClip(path: url.path, track: track, start: 0, sourceIn: 0, length: duration.seconds,
                                   sourceDuration: duration.seconds, fill: track == 0)
                 if let v = tracks.first(where: { $0.mediaType == .video }),
                    let (natural, pt) = try? await v.load(.naturalSize, .preferredTransform) {
                     let box = CGRect(origin: .zero, size: natural).applying(pt)
-                    if box.height > 0 { c.aspect = box.width / box.height }
+                    if box.width > 0, box.height > 0 { c.aspect = box.width / box.height }
                     if !c.fill { (c.x, c.y) = c.corner(1, 1, canvas: project.canvas) }
                 } else {
                     c.hasVideo = false
@@ -490,13 +493,14 @@ final class ProjectEditor {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
             let asset = AVURLAsset(url: url)
-            guard let (duration, tracks) = try? await asset.load(.duration, .tracks), duration.seconds > 0 else { return }
+            guard let (duration, tracks) = try? await asset.load(.duration, .tracks),
+                  duration.seconds.isFinite, duration.seconds > 0 else { return }
             let hasVideo = tracks.contains { $0.mediaType == .video }
             var aspect = 16.0 / 9.0
             if let v = tracks.first(where: { $0.mediaType == .video }),
                let (natural, pt) = try? await v.load(.naturalSize, .preferredTransform) {
                 let box = CGRect(origin: .zero, size: natural).applying(pt)
-                if box.height > 0 { aspect = box.width / box.height }
+                if box.width > 0, box.height > 0 { aspect = box.width / box.height }
             }
             change { p in
                 guard let i = p.clips.firstIndex(where: { $0.id == id }) else { return }
@@ -772,9 +776,16 @@ final class ProjectEditor {
             url = Project.freeURL("Untitled", in: Self.folder)
             noteRecent()
         }
-        if let url, let data = try? JSONEncoder().encode(project) {
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: url, options: .atomic)
+        if let url {
+            do {
+                let data = try JSONEncoder().encode(project)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+                saveError = nil
+            } catch {
+                Logger.app.error("project save failed: \(String(describing: error), privacy: .public)")
+                saveError = "Couldn’t save project: \(error.localizedDescription)"
+            }
         }
         if rebuild {
             missing = project.missingPaths()
@@ -790,6 +801,7 @@ final class ProjectEditor {
     private func load(_ p: Project, at url: URL?) {
         cancelTranscribe()
         captionError = nil
+        saveError = nil
         captionInput = .mix
         player.pause()
         project = p
@@ -888,7 +900,7 @@ final class ProjectEditor {
             }
             guard !Task.isCancelled else { return }
             let (at, resume) = (time, isPlaying)
-            guard let result else { return player.replaceCurrentItem(with: nil) }
+            guard let result, result.composition.duration > .zero else { return player.replaceCurrentItem(with: nil) }
             let item = AVPlayerItem(asset: result.composition)
             item.videoComposition = result.video
             item.audioMix = result.audio
@@ -932,47 +944,55 @@ final class ProjectEditor {
         }
 
         for c in p.clips.filter(\.enabled).sorted(by: { $0.start < $1.start }) {
+            // Skip missing/unreadable clips so one offline source never bricks the rest of the timeline.
+            guard FileManager.default.fileExists(atPath: c.path) else { continue }
             let asset = AVURLAsset(url: URL(fileURLWithPath: c.path))
             sources.append(asset)
-            if !audioOnly, c.hasVideo, let v = try await asset.loadTracks(withMediaType: .video).first {
-                guard let t = videoTracks[c.track] ?? comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
-                else { continue }
-                videoTracks[c.track] = t
-                if try await put(v, c, into: t) {
-                    let (natural, pt) = try await v.load(.naturalSize, .preferredTransform)
-                    let box = CGRect(origin: .zero, size: natural).applying(pt)
-                    let r = c.rect(canvas: canvas, source: box.size)
-                    let s = r.width / box.width
-                    frames.append((c, pt.concatenating(CGAffineTransform(translationX: -box.minX, y: -box.minY))
-                        .concatenating(CGAffineTransform(scaleX: s, y: s))
-                        .concatenating(CGAffineTransform(translationX: r.minX, y: r.minY))))
-                }
-            }
-            if !c.freeze, let a = try await asset.loadTracks(withMediaType: .audio).first,
-               let t = audioTracks[c.track] ?? comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-                audioTracks[c.track] = t
-                if try await put(a, c, into: t) {
-                    let param = params[c.track] ?? AVMutableAudioMixInputParameters(track: t)
-                    params[c.track] = param
-                    let vol = Float(c.volume)
-                    if c.fadeIn > 0.01 {
-                        param.setVolumeRamp(fromStartVolume: 0, toEndVolume: vol,
-                                            timeRange: CMTimeRange(start: sec(c.start), duration: sec(min(c.fadeIn, c.length / 2))))
-                    } else {
-                        param.setVolume(vol, at: sec(c.start))
-                    }
-                    if c.fadeOut > 0.01 {
-                        let d = min(c.fadeOut, c.length / 2)
-                        param.setVolumeRamp(fromStartVolume: vol, toEndVolume: 0,
-                                            timeRange: CMTimeRange(start: sec(c.end - d), duration: sec(d)))
+            do {
+                if !audioOnly, c.hasVideo, let v = try await asset.loadTracks(withMediaType: .video).first {
+                    guard let t = videoTracks[c.track] ?? comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+                    else { continue }
+                    videoTracks[c.track] = t
+                    if try await put(v, c, into: t) {
+                        let (natural, pt) = try await v.load(.naturalSize, .preferredTransform)
+                        let box = CGRect(origin: .zero, size: natural).applying(pt)
+                        guard box.width > 0, box.height > 0 else { continue }
+                        let r = c.rect(canvas: canvas, source: box.size)
+                        let s = r.width / box.width
+                        frames.append((c, pt.concatenating(CGAffineTransform(translationX: -box.minX, y: -box.minY))
+                            .concatenating(CGAffineTransform(scaleX: s, y: s))
+                            .concatenating(CGAffineTransform(translationX: r.minX, y: r.minY))))
                     }
                 }
+                if !c.freeze, let a = try await asset.loadTracks(withMediaType: .audio).first,
+                   let t = audioTracks[c.track] ?? comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                    audioTracks[c.track] = t
+                    if try await put(a, c, into: t) {
+                        let param = params[c.track] ?? AVMutableAudioMixInputParameters(track: t)
+                        params[c.track] = param
+                        let vol = Float(c.volume)
+                        if c.fadeIn > 0.01 {
+                            param.setVolumeRamp(fromStartVolume: 0, toEndVolume: vol,
+                                                timeRange: CMTimeRange(start: sec(c.start), duration: sec(min(c.fadeIn, c.length / 2))))
+                        } else {
+                            param.setVolume(vol, at: sec(c.start))
+                        }
+                        if c.fadeOut > 0.01 {
+                            let d = min(c.fadeOut, c.length / 2)
+                            param.setVolumeRamp(fromStartVolume: vol, toEndVolume: 0,
+                                                timeRange: CMTimeRange(start: sec(c.end - d), duration: sec(d)))
+                        }
+                    }
+                }
+            } catch {
+                Logger.app.warning("skipping unreadable clip \(c.name, privacy: .public): \(String(describing: error), privacy: .public)")
+                continue
             }
         }
         withExtendedLifetime(sources) {}
         mix.inputParameters = Array(params.values)
 
-        if audioOnly { return Built(composition: comp, video: AVMutableVideoComposition(), audio: mix) }
+        if audioOnly || comp.duration <= .zero { return Built(composition: comp, video: AVMutableVideoComposition(), audio: mix) }
 
         // Instructions must tile the whole composition; cut wherever any clip starts or ends.
         let total = comp.duration
@@ -1072,6 +1092,9 @@ final class ProjectEditor {
         let out = Exporter.freeURL(in: folder, base: "\(namePrefix) \(stamp)", ext: settings.fileExtension)
         let size = settings.size(landscape: project.landscape)
         let b = try await Self.build(project, size: size, fps: settings.fps)
+        guard b.composition.duration > .zero else {
+            throw NSError(domain: "Syncopate", code: 2, userInfo: [NSLocalizedDescriptionKey: "No playable online clips on the timeline. Relink offline media before exporting."])
+        }
         let project = project
         // Same view as the preview, rendered per frame, so the export matches what you watched.
         var overlay: (@MainActor @Sendable (Double) -> CGImage?)?

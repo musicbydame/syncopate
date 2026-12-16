@@ -561,6 +561,11 @@ private struct EditorTimeline: View {
 
         VStack(alignment: .leading, spacing: 0) {
             toolbar
+            if let saveError = editor.saveError {
+                ErrorFix(saveError, fix: "Save As…") { editor.saveAs() }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Theme.surface2)
+            }
             Divider().overlay(Theme.line)
             ScrollView(.vertical) {
                 HStack(alignment: .top, spacing: 0) {
