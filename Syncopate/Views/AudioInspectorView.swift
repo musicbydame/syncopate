@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct AudioInspectorView: View {
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
+    @AppStorage(Prefs.studioBlend) private var studioBlend = 0.0
     @AppStorage(Prefs.clubBlend) private var clubBlend = 0.15
     @AppStorage(Prefs.autoSync) private var autoSync = true
     @AppStorage(Prefs.syncConfidence) private var syncConfidence = Prefs.defaultSyncConfidence
@@ -146,9 +147,9 @@ struct AudioInspectorView: View {
             HStack {
                 label("Camera mic")
                 Spacer()
-                EditorSegments(options: [(0.0, "Studio"), (clubBlend, "Club")], selection: Binding(
-                    get: { clip.edit.blend },
-                    set: { v in queue.updateEdit(clip.id) { $0.blend = v } }))
+                EditorSegments(options: [("studio", "Studio"), ("club", "Club")], selection: Binding(
+                    get: { abs(clip.edit.blend - studioBlend) <= abs(clip.edit.blend - clubBlend) ? "studio" : "club" },
+                    set: { v in queue.updateEdit(clip.id) { $0.blend = (v == "studio" ? studioBlend : clubBlend) } }))
                     .accessibilityLabel("Camera mic")
             }
             HStack(spacing: 10) {

@@ -297,7 +297,7 @@ struct SyncopateApp: App {
                 .environment(editor)
                 .environment(agentSession)
                 .preferredColorScheme(preferred)
-                .frame(minWidth: 1200, minHeight: 780)
+                .frame(minWidth: 1040, minHeight: 680)
                 .onAppear {
                     ScrollActivity.install()
                     router.installKeyboardMonitor(queue: queue, playback: playback, editor: editor)
@@ -327,6 +327,8 @@ struct SyncopateApp: App {
                 Button("Undo") {
                     if AppRouter.canRouteTimelineCommand && router.mode == .editor {
                         editor.undo()
+                    } else if AppRouter.canRouteTimelineCommand && router.mode == .sync {
+                        queue.undo()
                     } else {
                         NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
                     }
@@ -334,6 +336,8 @@ struct SyncopateApp: App {
                 Button("Redo") {
                     if AppRouter.canRouteTimelineCommand && router.mode == .editor {
                         editor.redo()
+                    } else if AppRouter.canRouteTimelineCommand && router.mode == .sync {
+                        queue.redo()
                     } else {
                         NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
                     }

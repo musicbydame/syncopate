@@ -11,6 +11,7 @@ struct TimelineView: View {
 
     @State private var lastSnap: Double?
     @State private var editingCaption: CaptionLine.ID?
+    @State private var zoomScale: CGFloat = 1.0
     private let headerWidth: CGFloat = 132
     private let rulerHeight: CGFloat = 40
     private let videoH: CGFloat = 52
@@ -26,12 +27,27 @@ struct TimelineView: View {
         ScrollView(.vertical) {
             HStack(alignment: .top, spacing: 0) {
                 VStack(spacing: 0) {
-                    Text("TRACKS")
-                        .font(Theme.Fonts.mono(10, weight: .medium)).tracking(0.8)
-                        .foregroundStyle(Theme.muted)
-                        .padding(.leading, 16)
-                        .frame(maxWidth: .infinity, alignment: .leading).frame(height: rulerHeight)
-                        .background(Theme.surface2)
+                    HStack(spacing: 4) {
+                        Text("TRACKS")
+                            .font(Theme.Fonts.mono(10, weight: .medium)).tracking(0.8)
+                            .foregroundStyle(Theme.muted)
+                        Spacer(minLength: 2)
+                        Button { zoomScale = max(1, zoomScale / 1.5) } label: {
+                            Image(systemName: "minus.magnifyingglass").font(.system(size: 10))
+                        }
+                        .buttonStyle(.plain).foregroundStyle(zoomScale > 1.01 ? Theme.slate : Theme.muted)
+                        .disabled(zoomScale <= 1.01)
+                        .iconLabel("Zoom out timeline")
+                        Button { zoomScale = min(8, zoomScale * 1.5) } label: {
+                            Image(systemName: "plus.magnifyingglass").font(.system(size: 10))
+                        }
+                        .buttonStyle(.plain).foregroundStyle(zoomScale < 7.99 ? Theme.slate : Theme.muted)
+                        .disabled(zoomScale >= 7.99)
+                        .iconLabel("Zoom in timeline")
+                    }
+                    .padding(.leading, 16).padding(.trailing, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading).frame(height: rulerHeight)
+                    .background(Theme.surface2)
                     trackHeader(id: "V1", name: "Video", height: videoH)
                     trackHeader(id: "A1", name: "Audio", height: audioH)
                     trackHeader(id: "T1", name: "Captions", height: captionH) {
@@ -50,68 +66,71 @@ struct TimelineView: View {
                 .overlay(alignment: .trailing) { Rectangle().fill(Theme.line).frame(width: 1) }
 
                 GeometryReader { g in
-                    let width = max(1, g.size.width - 16)
+                    let width = max(1, (g.size.width - 16) * zoomScale)
                     let duration = clip?.duration ?? 0
                     let x = { (t: Double) in duration > 0 ? CGFloat(t / duration) * width : 0 }
                     let fxY = { (track: Int) in CGFloat(fxCount - 1 - track) * fxRowH }
-                    VStack(spacing: 0) {
-                        Ruler(duration: duration).frame(height: rulerHeight).accessibilityHidden(true)
-                        lane(height: videoH) { videoLane(width: width, x: x) }
-                        lane(height: audioH) { MasterLane(clip: clip, x: x) }
-                        lane(height: captionH) {
-                            ZStack(alignment: .leading) {
-                                if let clip, !clip.edit.captions.isEmpty {
-                                    ForEach(clip.edit.captions) { line in
-                                        CaptionBlock(clip: clip, line: line, x: x, width: width, duration: duration, editing: $editingCaption)
+                    ScrollView(.horizontal, showsIndicators: zoomScale > 1.01) {
+                        VStack(spacing: 0) {
+                            Ruler(duration: duration).frame(height: rulerHeight).accessibilityHidden(true)
+                            lane(height: videoH) { videoLane(width: width, x: x) }
+                            lane(height: audioH) { MasterLane(clip: clip, x: x) }
+                            lane(height: captionH) {
+                                ZStack(alignment: .leading) {
+                                    if let clip, !clip.edit.captions.isEmpty {
+                                        ForEach(clip.edit.captions) { line in
+                                            CaptionBlock(clip: clip, line: line, x: x, width: width, duration: duration, editing: $editingCaption)
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                            }
+                            ZStack(alignment: .topLeading) {
+                                VStack(spacing: 0) {
+                                    ForEach((0..<fxCount).reversed(), id: \.self) { t in
+                                        Rectangle()
+                                            .fill(t % 2 == 0 ? Color.clear : Theme.surface2.opacity(0.45))
+                                            .frame(height: fxRowH)
+                                            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+                                            .contentShape(Rectangle())
+                                            .dropDestination(for: String.self) { items, loc in
+                                                guard let clip, duration > 0, let raw = items.first, let fx = FX.fromDragPayload(raw) else { return false }
+                                                let at = Double(min(max(loc.x / max(width, 1), 0), 1)) * duration
+                                                queue.addFXClip(fx, to: clip.id, at: at, track: t)
+                                                return true
+                                            }
+                                    }
+                                }
+                                if let clip, !clip.edit.fxClips.isEmpty {
+                                    ForEach(clip.edit.fxClips) { item in
+                                        SyncFXBlock(clip: clip, item: item, x: x, width: width, duration: duration,
+                                                    fxRowH: fxRowH, fxCount: fxCount, fxY: fxY)
                                     }
                                 }
                             }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                            .frame(height: fxTotalH, alignment: .topLeading)
                         }
-                        ZStack(alignment: .topLeading) {
-                            VStack(spacing: 0) {
-                                ForEach((0..<fxCount).reversed(), id: \.self) { t in
-                                    Rectangle()
-                                        .fill(t % 2 == 0 ? Color.clear : Theme.surface2.opacity(0.45))
-                                        .frame(height: fxRowH)
-                                        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
-                                        .contentShape(Rectangle())
-                                        .dropDestination(for: String.self) { items, loc in
-                                            guard let clip, duration > 0, let raw = items.first, let fx = FX.fromDragPayload(raw) else { return false }
-                                            let at = Double(min(max(loc.x / max(width, 1), 0), 1)) * duration
-                                            queue.addFXClip(fx, to: clip.id, at: at, track: t)
-                                            return true
-                                        }
-                                }
-                            }
-                            if let clip, !clip.edit.fxClips.isEmpty {
-                                ForEach(clip.edit.fxClips) { item in
-                                    SyncFXBlock(clip: clip, item: item, x: x, width: width, duration: duration,
-                                                fxRowH: fxRowH, fxCount: fxCount, fxY: fxY)
-                                }
+                        .frame(width: width, alignment: .leading)
+                        .coordinateSpace(name: "timelineContent")
+                        .padding(.trailing, 16)
+                        .overlay(alignment: .topLeading) {
+                            if duration > 0 {
+                                TimelineCursor(time: { min(playback.time, duration) }, scale: width / duration)
+                                    .frame(height: max(0, totalH - 22), alignment: .top)
+                                    .padding(.top, 22)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
                             }
                         }
-                        .frame(height: fxTotalH, alignment: .topLeading)
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { v in
+                                AppRouter.clearTextFocus()
+                                queue.clearTimelineSelection()
+                                scrub(to: Double(min(max(v.location.x / width, 0), 1)) * duration, width: width, duration: duration)
+                            }
+                            .onEnded { _ in lastSnap = nil })
                     }
-                    .coordinateSpace(name: "timelineContent")
-                    .padding(.trailing, 16)
-                    .overlay(alignment: .topLeading) {
-                        if duration > 0 {
-                            TimelineCursor(time: { min(playback.time, duration) }, scale: width / duration)
-                                .frame(height: max(0, totalH - 22), alignment: .top)
-                                .padding(.top, 22)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { v in
-                            AppRouter.clearTextFocus()
-                            queue.clearTimelineSelection()
-                            scrub(to: Double(min(max(v.location.x / width, 0), 1)) * duration, width: width, duration: duration)
-                        }
-                        .onEnded { _ in lastSnap = nil })
                 }
                 .frame(height: totalH)
                 .padding(.leading, 8)
@@ -198,7 +217,7 @@ struct TimelineView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 2))
                 .padding(.vertical, 6)
-                .accessibilityElement(children: .ignore)
+                .accessibilityElement(children: .contain)
                 .accessibilityLabel("\(clip.name), \(Timecode.short(clip.edit.trimIn))–\(Timecode.short(clip.trimOut))")
                 .dropDestination(for: String.self) { items, loc in
                     guard duration > 0, let raw = items.first, let fx = FX.fromDragPayload(raw) else { return false }
@@ -597,7 +616,7 @@ private struct LockBadge: View {
         .onChange(of: clip.analysis?.offset, initial: true) { _, offset in
             guard let offset, linked else { return }
             shown = abs(offset) * 1000
-            withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 1.2)) { shown = clip.edit.nudge * 1000 }
+            withAnimation(Theme.Motion.enter) { shown = clip.edit.nudge * 1000 }
         }
         .onChange(of: clip.edit.nudge) { _, n in withAnimation(Theme.Motion.short) { shown = n * 1000 } }
     }
@@ -625,7 +644,8 @@ private struct Ruler: View {
     var body: some View {
         Canvas { ctx, size in
             guard duration > 0 else { return }
-            let step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120].first { duration / $0 <= 14 } ?? 300
+            let maxLabels = max(4, Int(size.width / 70))
+            let step = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120].first { duration / $0 <= Double(maxLabels) } ?? 300
             let minor = step / 5
             let tick = Theme.resolve(Theme.line2, for: scheme)
             let label = Theme.resolve(Theme.muted, for: scheme)

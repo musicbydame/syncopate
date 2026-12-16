@@ -217,6 +217,15 @@ private struct TopBar: View {
                         .contentTransition(.numericText())
                         .transition(.opacity)
                 }
+                HStack(spacing: 12) {
+                    Button { queue.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .disabled(!queue.canUndo).iconLabel("Undo", key: "⌘Z")
+                    Button { queue.redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                        .disabled(!queue.canRedo).iconLabel("Redo", key: "⇧⌘Z")
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.slate)
                 let readyCount = queue.clips.filter { $0.duration != nil && ($0.status == .ready || $0.status == .synced || $0.status == .exported) }.count
                 ExportButton(progress: playback.exportProgress, disabled: queue.selected?.duration == nil,
                              duration: queue.selected.map { $0.trimOut - $0.edit.trimIn } ?? 0,

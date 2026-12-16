@@ -421,7 +421,7 @@ private struct CaptionRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Button(Timecode.short(line.start)) { editor.seek(line.start) }
+                Button(Timecode.short(line.start)) { editor.selectCaption(line.id); editor.seek(line.start) }
                     .buttonStyle(.plain).font(Theme.Fonts.mono(11)).foregroundStyle(Theme.muted).frame(width: 34)
                     .accessibilityLabel("Jump to \(Timecode.short(line.start))").help("Jump to line")
                 TextField("", text: $draft)
@@ -437,10 +437,10 @@ private struct CaptionRow: View {
                 Button { editor.deleteCaption(line.id) } label: { Image(systemName: "minus.circle") }
                     .buttonStyle(.plain).foregroundStyle(Theme.muted).iconLabel("Delete line")
             }
-            if focused.wrappedValue == line.id {
+            if focused.wrappedValue == line.id || editor.selectedCaption == line.id {
                 HStack {
                     EditorButton(title: "Start here") {
-                        editor.editCaption(line.id) { $0.retimed(start: editor.time, end: $0.end) }
+                        editor.editCaption(line.id) { $0.retimed(start: editor.time, end: max(editor.time + 0.1, $0.end)) }
                     }
                     EditorButton(title: "End here") {
                         editor.editCaption(line.id) { $0.retimed(start: $0.start, end: editor.time) }
@@ -449,9 +449,13 @@ private struct CaptionRow: View {
                 }
             }
         }
+        .contentShape(Rectangle())
+        .onTapGesture { editor.selectCaption(line.id) }
         .onAppear { draft = line.text }
         .onChange(of: line.text) { _, t in if focused.wrappedValue != line.id { draft = t } }
-        .onChange(of: focused.wrappedValue) { _, id in if id != line.id { draft = line.text } }
+        .onChange(of: focused.wrappedValue) { _, id in
+            if id == line.id { editor.selectCaption(line.id) } else { draft = line.text }
+        }
     }
 }
 
@@ -1044,11 +1048,14 @@ private struct ClipBlock: View {
                 HStack(spacing: 5) {
                     Text(Timecode.short(c.length)).font(Theme.Fonts.mono(10)).foregroundStyle(Theme.slate.opacity(0.75))
                     if offline {
-                        Text("OFFLINE").font(Theme.Fonts.mono(9, weight: .semibold)).foregroundStyle(Theme.red)
+                        Text("OFFLINE").font(Theme.Fonts.mono(9, weight: .semibold)).foregroundStyle(Color(red: 1, green: 0.55, blue: 0.55))
+                            .padding(.horizontal, 4).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: 2).fill(.black.opacity(0.78)))
                     } else if clip.freeze {
-                        Text("HOLD").font(Theme.Fonts.mono(9, weight: .semibold)).foregroundStyle(Theme.amber)
+                        Text("HOLD").font(Theme.Fonts.mono(9, weight: .semibold)).foregroundStyle(Color(red: 1, green: 0.82, blue: 0.35))
+                            .padding(.horizontal, 4).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: 2).fill(.black.opacity(0.78)))
                     } else if abs(clip.speed - 1.0) > 0.01 {
-                        Text(String(format: "%.2g×", clip.speed)).font(Theme.Fonts.mono(9, weight: .semibold)).foregroundStyle(Theme.accent)
+                        Text(String(format: "%.2g×", clip.speed)).font(Theme.Fonts.mono(9, weight: .semibold)).foregroundStyle(Color(red: 0.55, green: 0.82, blue: 1))
+                            .padding(.horizontal, 4).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: 2).fill(.black.opacity(0.78)))
                     }
                     if clip.volume <= 0.001 && !clip.freeze {
                         Image(systemName: "speaker.slash.fill").font(.system(size: 8.5)).foregroundStyle(Theme.muted)

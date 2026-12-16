@@ -34,6 +34,31 @@ final class DropQueue {
     private var pendingSelect: URL?
     /// Latest analysis per clip; an older run that finishes late (auto-match vs a dropped master) is discarded.
     private var runs: [URL: UUID] = [:]
+    /// Per-clip undo/redo stacks for Sync mode edits (`⌘Z` / `⇧⌘Z`).
+    private var undoStacks: [Clip.ID: [ClipEdit]] = [:]
+    private var redoStacks: [Clip.ID: [ClipEdit]] = [:]
+    private var dragBaseline: [Clip.ID: ClipEdit] = [:]
+
+    var canUndo: Bool { selection.map { !(undoStacks[$0]?.isEmpty ?? true) } ?? false }
+    var canRedo: Bool { selection.map { !(redoStacks[$0]?.isEmpty ?? true) } ?? false }
+
+    func undo() {
+        guard let id = selection, let i = clips.firstIndex(where: { $0.id == id }),
+              var stack = undoStacks[id], let prev = stack.popLast() else { return }
+        undoStacks[id] = stack
+        redoStacks[id, default: []].append(clips[i].edit)
+        clips[i].edit = prev
+        if let a = clips[i].analysis { ClipPipeline.save(.init(analysis: a, edit: prev), for: id) }
+    }
+
+    func redo() {
+        guard let id = selection, let i = clips.firstIndex(where: { $0.id == id }),
+              var stack = redoStacks[id], let next = stack.popLast() else { return }
+        redoStacks[id] = stack
+        undoStacks[id, default: []].append(clips[i].edit)
+        clips[i].edit = next
+        if let a = clips[i].analysis { ClipPipeline.save(.init(analysis: a, edit: next), for: id) }
+    }
 
     struct CaptionRun {
         let id = UUID()
@@ -295,8 +320,22 @@ final class DropQueue {
     /// Edits are cheap state; `persist: false` while a drag is in flight, then once on release.
     func updateEdit(_ id: Clip.ID, persist: Bool = true, _ change: (inout ClipEdit) -> Void) {
         guard let i = clips.firstIndex(where: { $0.id == id }) else { return }
+        let before = clips[i].edit
+        if !persist, dragBaseline[id] == nil {
+            dragBaseline[id] = before
+        }
         change(&clips[i].edit)
-        if persist, let a = clips[i].analysis { ClipPipeline.save(.init(analysis: a, edit: clips[i].edit), for: id) }
+        if persist {
+            let undoFrom = dragBaseline.removeValue(forKey: id) ?? before
+            if clips[i].edit != undoFrom {
+                var stack = undoStacks[id] ?? []
+                stack.append(undoFrom)
+                if stack.count > 60 { stack.removeFirst() }
+                undoStacks[id] = stack
+                redoStacks[id] = []
+            }
+            if let a = clips[i].analysis { ClipPipeline.save(.init(analysis: a, edit: clips[i].edit), for: id) }
+        }
     }
 
     func copyToPasteboard(_ id: Clip.ID) {

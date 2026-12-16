@@ -332,7 +332,7 @@ struct StyleTile: View {
             VStack(spacing: 6) {
                 ZStack {
                     Color.black
-                    if !reduceMotion && (hovering || selected) {
+                    if !reduceMotion && hovering {
                         SwiftUI.TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
                             let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6)
                             preview(t)
@@ -367,6 +367,7 @@ struct StyleTile: View {
 
 /// Its own view so only the rows, not the whole Captions tab, redraw with the playhead.
 private struct LineRow: View {
+    @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
     var line: CaptionLine
     var focused: FocusState<CaptionLine.ID?>.Binding
@@ -375,15 +376,16 @@ private struct LineRow: View {
 
     var body: some View {
         let live = playback.time >= line.start && playback.time < line.end
-        let open = focused.wrappedValue == line.id
+        let open = focused.wrappedValue == line.id || queue.selectedCaption == line.id
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Button { playback.seek(line.start) } label: {
+                Button { queue.selectCaption(line.id); playback.seek(line.start) } label: {
                     Text(String(format: "%.2f", line.start)).font(Theme.Fonts.mono(11.5, weight: .medium))
                         .foregroundStyle(live ? Theme.accent : Theme.muted).frame(width: 40, alignment: .leading)
                 }
                 .buttonStyle(.plain).accessibilityLabel(String(format: "Jump to %.2f s", line.start)).help("Jump to line")
                 LineField(line: line, focused: focused) { replace($0) }
+                    .onTapGesture { queue.selectCaption(line.id) }
                 Button { remove(line) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
                     .buttonStyle(.plain).foregroundStyle(Theme.faint).iconLabel("Delete line")
             }
@@ -401,6 +403,9 @@ private struct LineRow: View {
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 2).fill(live || open ? Theme.surface2 : .clear))
         .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(open ? Theme.line2 : Theme.line.opacity(live ? 1 : 0)))
+        .contentShape(Rectangle())
+        .onTapGesture { queue.selectCaption(line.id) }
+        .onChange(of: focused.wrappedValue) { _, id in if id == line.id { queue.selectCaption(line.id) } }
         .animation(Theme.Motion.micro, value: live)
         .animation(Theme.Motion.short, value: open)
     }

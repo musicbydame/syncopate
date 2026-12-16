@@ -168,6 +168,10 @@ struct SettingsView: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(Self.diagnostics(), forType: .string)
                 copiedDiagnostics = true
+                Task {
+                    try? await Task.sleep(for: .seconds(2.5))
+                    copiedDiagnostics = false
+                }
             }
         }
     }
