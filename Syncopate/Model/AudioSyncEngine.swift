@@ -63,6 +63,67 @@ enum AudioSyncEngine {
         return samples
     }
 
+    /// Per-channel Float32 PCM (1 channel for mono, 2 for stereo/multichannel) without stereo→mono summing.
+    static func readChannels(_ url: URL, sampleRate: Double, from start: Double = 0, upTo end: Double? = nil) async throws -> [[Float]] {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw SyncError.noAudio }
+        let descs = try await track.load(.formatDescriptions)
+        let srcChannels = descs.first.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mChannelsPerFrame }.map(Int.init) ?? 2
+        let chCount = srcChannels >= 2 ? 2 : 1
+        let reader = try AVAssetReader(asset: asset)
+        if let end {
+            guard end > -0.05 else { return Array(repeating: [], count: chCount) }
+            reader.timeRange = CMTimeRange(start: .zero, end: CMTime(seconds: max(0, end + 0.05), preferredTimescale: 48000))
+        }
+        let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: chCount,
+            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
+        ])
+        out.alwaysCopiesSampleData = false
+        reader.add(out)
+        guard reader.startReading() else { throw reader.error ?? SyncError.noAudio }
+        let first = Int((start * sampleRate).rounded())
+        let limit = end.map { Int(($0 * sampleRate).rounded()) } ?? Int.max
+        var channels = Array(repeating: [Float](), count: chCount)
+        var scratch: [Float] = []
+        while let buf = out.copyNextSampleBuffer() {
+            try Task.checkCancellation()
+            guard let block = buf.dataBuffer else { continue }
+            let timestamp = buf.presentationTimeStamp.seconds
+            guard timestamp.isFinite else { throw SyncError.noAudio }
+            let byteLen = CMBlockBufferGetDataLength(block)
+            let frameCount = byteLen / (4 * chCount)
+            guard frameCount > 0 else { continue }
+            let at = Int((timestamp * sampleRate).rounded())
+            let lo = max(first, at)
+            let hi = min(limit, at + frameCount)
+            guard hi > lo else { continue }
+            let neededFrames = hi - first
+            for c in 0..<chCount where neededFrames > channels[c].count {
+                channels[c].append(contentsOf: repeatElement(0, count: neededFrames - channels[c].count))
+            }
+            let copyFrames = hi - lo
+            let copyFloats = copyFrames * chCount
+            if scratch.count < copyFloats { scratch = [Float](repeating: 0, count: copyFloats) }
+            let res = scratch.withUnsafeMutableBytes { raw in
+                CMBlockBufferCopyDataBytes(block, atOffset: (lo - at) * 4 * chCount, dataLength: copyFloats * 4, destination: raw.baseAddress!)
+            }
+            guard res == kCMBlockBufferNoErr else { throw SyncError.noAudio }
+            let dstStart = lo - first
+            if chCount == 1 {
+                channels[0].replaceSubrange(dstStart..<(dstStart + copyFrames), with: scratch[0..<copyFrames])
+            } else {
+                for f in 0..<copyFrames {
+                    channels[0][dstStart + f] = scratch[f * 2]
+                    channels[1][dstStart + f] = scratch[f * 2 + 1]
+                }
+            }
+        }
+        if reader.status == .failed { throw reader.error ?? SyncError.noAudio }
+        return channels
+    }
+
     static func writeMonoCAF(_ x: [Float], to url: URL, sampleRate: Double = fineRate) throws {
         let fmt = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
         let file = try AVAudioFile(forWriting: url, settings: fmt.settings)
@@ -205,20 +266,34 @@ enum AudioSyncEngine {
         return bq.apply(input: x)
     }
 
-    /// BS.1770-4 integrated loudness (48 kHz input) and 4× oversampled true peak.
-    /// shortcut: measures a mono downmix and adds +3.01 dB assuming correlated stereo; Phase 3 export measures per channel.
+    /// BS.1770-4 integrated loudness (48 kHz input) and 4× oversampled true peak for a single mono channel.
     static func loudness(_ x: [Float], rate: Double = fineRate) -> (lufs: Double, truePeak: Double) {
-        var k = vDSP.Biquad(coefficients: [1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585,
-                                           1, -2, 1, -1.99004745483398, 0.99007225036621],
-                            channelCount: 1, sectionCount: 2, ofType: Float.self)!
-        let y = k.apply(input: x)
-        let block = Int(0.4 * rate), hop = block / 4
+        loudness(channels: [x], rate: rate)
+    }
+
+    /// BS.1770-4 integrated loudness (48 kHz input) and 4× oversampled true peak across separate channels (no mono-sum inflation).
+    static func loudness(channels: [[Float]], rate: Double = fineRate) -> (lufs: Double, truePeak: Double) {
+        let valid = channels.filter { !$0.isEmpty }
+        guard !valid.isEmpty else { return (-70, -120) }
+        let coeffs: [Double] = [1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585,
+                                1, -2, 1, -1.99004745483398, 0.99007225036621]
+        let weighted = valid.map { x -> [Float] in
+            var k = vDSP.Biquad(coefficients: coeffs, channelCount: 1, sectionCount: 2, ofType: Float.self)!
+            return k.apply(input: x)
+        }
+        let n = weighted.map(\.count).min() ?? 0
+        let block = Int(0.4 * rate), hop = max(1, block / 4)
         var power: [Double] = []
         var i = 0
-        while i + block <= y.count { power.append(Double(vDSP.meanSquare(y[i..<(i + block)]))); i += hop }
-        func lk(_ p: Double) -> Double { -0.691 + 10 * log10(max(p, 1e-12)) + 3.0103 }
+        while i + block <= n {
+            var sum = 0.0
+            for y in weighted { sum += Double(vDSP.meanSquare(y[i..<(i + block)])) }
+            power.append(sum)
+            i += hop
+        }
+        func lk(_ p: Double) -> Double { -0.691 + 10 * log10(max(p, 1e-12)) }
+        let tp = valid.map(truePeak).max() ?? -120
         let absGated = power.filter { lk($0) > -70 }
-        let tp = truePeak(x)
         guard !absGated.isEmpty else { return (-70, tp) }
         let rel = lk(absGated.reduce(0, +) / Double(absGated.count)) - 10
         let gated = absGated.filter { lk($0) > rel }

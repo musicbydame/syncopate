@@ -200,12 +200,12 @@ final class Playback {
 
     // MARK: Mix
 
-    /// Loudness preview gain toward the target, capped by the true-peak ceiling.
+    /// Applied loudness gain toward the target, capped by true-peak ceiling and 0 dB (AVAudioMix unity limit).
     var masterGainDB: Double? {
         guard let clip, let a = clip.analysis, let lufs = a.lufs, let target = Double(clip.edit.loudness) else { return nil }
         var g = target - lufs
         if let tp = a.truePeak { g = min(g, clip.edit.truePeak - tp) }
-        return g
+        return min(0, g)
     }
 
     private func targetVolumes(exporting: Bool = false) -> [CMPersistentTrackID: Float] {

@@ -85,9 +85,8 @@ enum ClipPipeline {
         a.grid = BeatGridAnalyzer.analyze(source8k, sampleRate: AudioSyncEngine.coarseRate)
         if let path = a.masterPath, a.offset + duration > 0 {
             let fine = AudioSyncEngine.fineRate
-            if let m48 = try? await AudioSyncEngine.readMono(URL(fileURLWithPath: path), sampleRate: fine, upTo: a.offset + duration) {
-                let seg = AudioSyncEngine.segment(m48, start: Int(a.offset * fine), count: Int(duration * fine))
-                (a.lufs, a.truePeak) = AudioSyncEngine.loudness(seg)
+            if let channels = try? await AudioSyncEngine.readChannels(URL(fileURLWithPath: path), sampleRate: fine, from: a.offset, upTo: a.offset + duration) {
+                (a.lufs, a.truePeak) = AudioSyncEngine.loudness(channels: channels)
             }
         }
         return a

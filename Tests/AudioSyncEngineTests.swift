@@ -96,10 +96,43 @@ struct AudioSyncEngineTests {
     }
 
     @Test func loudnessOfFullScaleSine() {
-        // 997 Hz sine at −20 dBFS peak: BS.1770 reads ≈ −23 LUFS mono, +3.01 for the stereo assumption → ≈ −20.
+        // 997 Hz sine at −20 dBFS peak: BS.1770 reads ≈ −23.01 LUFS mono, ≈ −20.00 LUFS stereo (in-phase or inverted).
         let w = 2 * Double.pi * 997 / 48000
         let x: [Float] = (0..<240_000).map { i in Float(0.1 * sin(w * Double(i))) }
-        let (lufs, tp) = AudioSyncEngine.loudness(x)
+        let neg = x.map { -$0 }
+        let (monoLufs, monoTP) = AudioSyncEngine.loudness(x)
+        #expect(abs(monoLufs - -23.01) < 0.3)
+        #expect(abs(monoTP - -20.0) < 0.2)
+        let (stereoLufs, stereoTP) = AudioSyncEngine.loudness(channels: [x, x])
+        #expect(abs(stereoLufs - -20.0) < 0.3)
+        #expect(abs(stereoTP - -20.0) < 0.2)
+        let (invertedLufs, _) = AudioSyncEngine.loudness(channels: [x, neg])
+        #expect(abs(invertedLufs - -20.0) < 0.3)
+    }
+
+    @Test func stereoWAVLoudnessDoesNotDoubleCountGain() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("stereo.wav")
+        let w = 2 * Double.pi * 997 / 48000
+        let n = 144_000
+        let sine: [Float] = (0..<n).map { i in Float(0.1 * sin(w * Double(i))) }
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000.0, AVNumberOfChannelsKey: 2,
+                                       AVLinearPCMBitDepthKey: 24, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(n))!
+            buf.frameLength = AVAudioFrameCount(n)
+            sine.withUnsafeBufferPointer { ptr in
+                buf.floatChannelData![0].update(from: ptr.baseAddress!, count: n)
+                buf.floatChannelData![1].update(from: ptr.baseAddress!, count: n)
+            }
+            try file.write(from: buf)
+        }
+
+        let channels = try await AudioSyncEngine.readChannels(url, sampleRate: 48000, from: 0, upTo: 3)
+        #expect(channels.count == 2)
+        let (lufs, tp) = AudioSyncEngine.loudness(channels: channels)
         #expect(abs(lufs - -20.0) < 0.3)
         #expect(abs(tp - -20.0) < 0.2)
     }
