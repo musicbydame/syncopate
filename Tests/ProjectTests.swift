@@ -145,3 +145,34 @@ private func clip(_ track: Int, _ start: Double, _ length: Double) -> TrackClip 
     p.insert(c)
     _ = try JSONEncoder().encode(p)
 }
+
+@Test func importSyncedPreservesTrimsAudioOffsetCaptionsAndFX() {
+    var clip = Clip(url: URL(fileURLWithPath: "/tmp/clip.mov"))
+    clip.duration = 20
+    var analysis = ClipAnalysis()
+    analysis.masterPath = "/tmp/track.wav"
+    analysis.offset = 30.0
+    clip.analysis = analysis
+    clip.edit.trimIn = 4.0
+    clip.edit.trimOut = 14.0
+    clip.edit.nudge = 0.25
+    clip.edit.blend = 0.15
+    clip.edit.captionStyle = .punch
+    clip.edit.captions = [
+        CaptionLine(words: [CaptionWord(text: "EARLY", start: 1.0, end: 2.0)]),
+        CaptionLine(words: [CaptionWord(text: "DROP", start: 6.0, end: 7.5)]),
+    ]
+    clip.edit.fxClips = [
+        FXClip(fx: .zoom, track: 0, start: 5.0, end: 9.0, intensity: 0.8, speed: 1.0),
+    ]
+
+    var project = Project()
+    let ids = project.importSynced(clip, duration: 20, aspect: 9.0 / 16.0, masterDuration: 180)
+    #expect(ids.count == 2)
+    let video = project.clips.first { $0.hasVideo }!
+    let audio = project.clips.first { !$0.hasVideo }!
+    #expect(video.sourceIn == 4.0 && video.length == 10.0 && abs(video.volume - 0.15) < 1e-6)
+    #expect(audio.path == "/tmp/track.wav" && abs(audio.sourceIn - 34.25) < 1e-6 && abs(audio.length - 10.0) < 1e-6)
+    #expect(project.captions.count == 1 && abs(project.captions[0].start - 2.0) < 1e-6 && project.captionStyle == .punch)
+    #expect(project.fxClips.count == 1 && abs(project.fxClips[0].start - 1.0) < 1e-6 && abs(project.fxClips[0].end - 5.0) < 1e-6)
+}

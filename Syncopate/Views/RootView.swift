@@ -147,7 +147,7 @@ struct RootView: View {
     }
 
     private func openInEditor(_ clip: Clip) {
-        editor.add([clip.url])
+        editor.importSynced(clip)
         withAnimation(Theme.Motion.short) { router.mode = .editor }
     }
 }

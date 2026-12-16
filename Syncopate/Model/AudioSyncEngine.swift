@@ -18,18 +18,25 @@ enum AudioSyncEngine {
     static let coarseRate = 8000.0
     static let fineRate = 48000.0
     static let audioExtensions: Set<String> = ["wav", "aif", "aiff", "m4a", "mp3", "caf", "flac"]
+    private static let uncompressedPCM: Set<String> = ["wav", "aif", "aiff", "caf"]
 
     // MARK: PCM
 
     /// Mono Float32 at `sampleRate` from the first audio track; AVAssetReader does the resample (e.g. 44.1 → 48 kHz).
-    /// Decode from zero for compressed sources, discarding samples before the requested window.
+    /// Seeks directly on uncompressed PCM; decodes from zero on compressed formats for sample-accurate priming.
     static func readMono(_ url: URL, sampleRate: Double, from start: Double = 0, upTo end: Double? = nil) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw SyncError.noAudio }
         let reader = try AVAssetReader(asset: asset)
-        // Give the resampler a short tail; stopping at exactly the requested end
-        // loses its final filter samples. The copy below trims to the exact limit.
-        if let end { reader.timeRange = CMTimeRange(start: .zero, end: CMTime(seconds: end + 0.05, preferredTimescale: 48000)) }
+        let seekStart = uncompressedPCM.contains(url.pathExtension.lowercased()) && start > 0.1 ? max(0, start - 0.05) : 0
+        if let end {
+            guard end > -0.05 else { return [] }
+            let t0 = CMTime(seconds: seekStart, preferredTimescale: 48000)
+            let t1 = CMTime(seconds: max(seekStart, end + 0.05), preferredTimescale: 48000)
+            reader.timeRange = CMTimeRange(start: t0, end: t1)
+        } else if seekStart > 0 {
+            reader.timeRange = CMTimeRange(start: CMTime(seconds: seekStart, preferredTimescale: 48000), duration: .positiveInfinity)
+        }
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
             AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
@@ -71,9 +78,14 @@ enum AudioSyncEngine {
         let srcChannels = descs.first.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mChannelsPerFrame }.map(Int.init) ?? 2
         let chCount = srcChannels >= 2 ? 2 : 1
         let reader = try AVAssetReader(asset: asset)
+        let seekStart = uncompressedPCM.contains(url.pathExtension.lowercased()) && start > 0.1 ? max(0, start - 0.05) : 0
         if let end {
             guard end > -0.05 else { return Array(repeating: [], count: chCount) }
-            reader.timeRange = CMTimeRange(start: .zero, end: CMTime(seconds: max(0, end + 0.05), preferredTimescale: 48000))
+            let t0 = CMTime(seconds: seekStart, preferredTimescale: 48000)
+            let t1 = CMTime(seconds: max(seekStart, end + 0.05), preferredTimescale: 48000)
+            reader.timeRange = CMTimeRange(start: t0, end: t1)
+        } else if seekStart > 0 {
+            reader.timeRange = CMTimeRange(start: CMTime(seconds: seekStart, preferredTimescale: 48000), duration: .positiveInfinity)
         }
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: chCount,
@@ -136,14 +148,42 @@ enum AudioSyncEngine {
     // MARK: Correlation
 
     /// GCC-PHAT-β lag in samples: master[lag + n] ≈ scratch[n]. Whitening keeps the peak sharp through room coloration.
-    /// Only lags where at least half of the shorter signal overlaps are considered.
+    /// Uses chunked overlap-add on long masters (e.g. 1–2 hr DJ sets) so peak FFT memory stays bounded.
     static func coarseLag(master m: [Float], scratch s: [Float], beta: Float = 0.7) -> Int {
+        guard !m.isEmpty, !s.isEmpty else { return 0 }
+        let maxSingleFFT = 1 << 20  // ~131 s at 8 kHz
+        if m.count + s.count <= maxSingleFFT || m.count <= s.count * 2 {
+            return coarseLagSingle(master: m, scratch: s, beta: beta).lag
+        }
+        let chunkLen = max(s.count * 2, 1 << 19)
+        let step = max(1, chunkLen - s.count)
+        var bestScore = -Float.infinity
+        var bestLag = 0
+        var offset = 0
+        while offset < m.count {
+            let end = min(m.count, offset + chunkLen)
+            let slice = Array(m[offset..<end])
+            let (lag, score) = coarseLagSingle(master: slice, scratch: s, beta: beta)
+            let globalLag = offset + lag
+            if score > bestScore {
+                bestScore = score
+                bestLag = globalLag
+            }
+            if end == m.count { break }
+            offset += step
+        }
+        return bestLag
+    }
+
+    private static func coarseLagSingle(master m: [Float], scratch s: [Float], beta: Float) -> (lag: Int, score: Float) {
         var n = 8
         while n < m.count + s.count { n <<= 1 }
+        guard let fwd = try? vDSP.DiscreteFourierTransform<Float>(count: n, direction: .forward, transformType: .complexComplex, ofType: Float.self),
+              let inv = try? vDSP.DiscreteFourierTransform<Float>(previous: fwd, count: n, direction: .inverse, transformType: .complexComplex, ofType: Float.self) else {
+            return (0, -.infinity)
+        }
         let zero = [Float](repeating: 0, count: n)
         func padded(_ x: [Float]) -> [Float] { x + [Float](repeating: 0, count: n - x.count) }
-        let fwd: vDSP.DiscreteFourierTransform<Float> = try! .init(count: n, direction: .forward, transformType: .complexComplex, ofType: Float.self)
-        let inv: vDSP.DiscreteFourierTransform<Float> = try! .init(previous: fwd, count: n, direction: .inverse, transformType: .complexComplex, ofType: Float.self)
         let (mr, mi) = fwd.transform(real: padded(m), imaginary: zero)
         let (sr, si) = fwd.transform(real: padded(s), imaginary: zero)
         // M · conj(S)
@@ -161,7 +201,7 @@ enum AudioSyncEngine {
             let v = r[lag >= 0 ? lag : n + lag]
             if v > best { best = v; bestLag = lag }
         }
-        return bestLag
+        return (bestLag, best)
     }
 
     /// Normalized cross-correlation of the overlapping region at `lag`.
@@ -174,14 +214,17 @@ enum AudioSyncEngine {
     }
 
     /// Refines a coarse offset at 48 kHz (±20 ms search) with parabolic sub-sample interpolation.
+    /// Reads only the needed 8 s window from both files so long DJ sets stay low-memory.
     static func refine(scratch: URL, master: URL, coarse: Double, span: Double = 8) async throws -> SyncResult {
         let rate = fineRate, w = 960
-        let sStart = max(0, -coarse)
-        let s48all = try await readMono(scratch, sampleRate: rate, upTo: sStart + span)
-        let m48 = try await readMono(master, sampleRate: rate, upTo: sStart + coarse + span + 0.05)
-        let s0 = min(Int((sStart * rate).rounded()), s48all.count)
-        let s48 = s48all[s0...]
-        let b0 = Int(((Double(s0) / rate + coarse) * rate).rounded())  // master index under s48's first sample
+        let h = 2400
+        // Leave ≥25 ms margin past master t = 0 when video starts before the master so negative lags stay searchable.
+        let sStart = coarse <= 0 ? (-coarse + 0.025) : 0
+        let pad = Double(w + h) / rate + 0.05
+        let mFrom = max(0, sStart + coarse - pad)
+        let s48 = try await readMono(scratch, sampleRate: rate, from: sStart, upTo: sStart + span)
+        let m48 = try await readMono(master, sampleRate: rate, from: mFrom, upTo: sStart + coarse + span + pad)
+        let b0 = Int(((sStart + coarse - mFrom) * rate).rounded())  // master index under s48[0]
         let len = min(s48.count, m48.count - (b0 + w))
         guard len > Int(rate * 0.25) else { throw SyncError.noOverlap }
         let sv = s48.prefix(len)
@@ -198,15 +241,14 @@ enum AudioSyncEngine {
             if d < 0 { delta = 0.5 * (y0 - y2) / d }
         }
         let j = Double(b0 + bi - w) + delta
-        let offset = j / rate - Double(s0) / rate
+        let offset = mFrom + j / rate - sStart
 
         // Strongest camera transient, for the inspector's zoomed alignment view.
         var result = SyncResult(offset: offset, confidence: 0)
-        let h = 2400
         let i = Int(vDSP.indexOfMaximumMagnitude(sv).0)
         let mj = b0 + bi - w + i
         if i - h >= 0, i + h <= sv.count, mj - h >= 0, mj + h <= m48.count {
-            let cam = Array(s48[(s0 + i - h)..<(s0 + i + h)]), mas = Array(m48[(mj - h)..<(mj + h)])
+            let cam = Array(s48[(i - h)..<(i + h)]), mas = Array(m48[(mj - h)..<(mj + h)])
             result.transientCamera = vDSP.divide(cam, max(vDSP.maximumMagnitude(cam), 1e-6))
             result.transientMaster = vDSP.divide(mas, max(vDSP.maximumMagnitude(mas), 1e-6))
         }

@@ -55,7 +55,7 @@ struct AudioSyncEngineTests {
     let audio = SyntheticAudio()
 
     /// 44.1 kHz master vs 48 kHz "camera" scratch (attenuated + noisy): offset recovered within 1 ms.
-    @Test(arguments: [7.3456, 0.8123, -1.5]) func recoversKnownOffset(offset: Double) async throws {
+    @Test(arguments: [7.3456, 0.8123, -1.5, -1.5004]) func recoversKnownOffset(offset: Double) async throws {
         let dir = tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let master = dir.appendingPathComponent("master.wav"), scratch = dir.appendingPathComponent("scratch.wav")
@@ -135,6 +135,17 @@ struct AudioSyncEngineTests {
         let (lufs, tp) = AudioSyncEngine.loudness(channels: channels)
         #expect(abs(lufs - -20.0) < 0.3)
         #expect(abs(tp - -20.0) < 0.2)
+    }
+
+    @Test func chunkedCoarseLagFindsOffsetInLongMaster() {
+        // >131s at 8 kHz triggers the chunked overlap-add path used for long DJ sets.
+        let totalSamples = (1 << 20) + 120_000
+        var master = [Float](repeating: 0, count: totalSamples)
+        let snippet = SyntheticAudio(seed: 42).render(rate: 8000, start: 0, seconds: 6)
+        let targetLag = 900_000
+        master.replaceSubrange(targetLag..<(targetLag + snippet.count), with: snippet)
+        let lag = AudioSyncEngine.coarseLag(master: master, scratch: snippet)
+        #expect(abs(lag - targetLag) <= 2)
     }
 }
 

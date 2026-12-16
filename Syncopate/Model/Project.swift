@@ -133,6 +133,73 @@ struct Project: Codable, Hashable, Sendable {
         clip.start >= 0 && clips.allSatisfy { $0.id == clip.id || $0.track != clip.track || $0.end <= clip.start + 1e-6 || $0.start >= clip.end - 1e-6 }
     }
 
+    /// Imports a Sync clip into the timeline preserving trims, synced audio file offset, captions, and timed FX.
+    @discardableResult
+    mutating func importSynced(_ clip: Clip, duration: Double, aspect: Double, masterDuration: Double?) -> Set<TrackClip.ID> {
+        let trimIn = max(0, min(clip.edit.trimIn, max(0, duration - 0.1)))
+        let trimOut = min(clip.edit.trimOut ?? duration, duration)
+        let length = max(0.1, trimOut - trimIn)
+        let t0 = self.duration
+        let safeAspect = (aspect.isFinite && aspect > 0) ? aspect : (9.0 / 16.0)
+
+        var added: Set<TrackClip.ID> = []
+        let video = TrackClip(
+            path: clip.url.path, track: 0, start: t0, sourceIn: trimIn, length: length,
+            sourceDuration: duration, hasVideo: true, aspect: safeAspect,
+            volume: clip.isLinked ? clip.edit.blend : 1.0, fill: true
+        )
+        insert(video)
+        added.insert(video.id)
+
+        if let masterPath = clip.analysis?.masterPath, let masterDur = masterDuration, masterDur.isFinite, masterDur > 0 {
+            let audioOffset = (clip.analysis?.offset ?? 0) + clip.edit.nudge + trimIn
+            let srcStart = max(0, audioOffset)
+            let tlStart = t0 + max(0, -audioOffset)
+            let audioLen = min(masterDur, audioOffset + length) - srcStart
+            if audioLen > 0.05 {
+                let audio = TrackClip(
+                    path: masterPath, track: 1, start: tlStart, sourceIn: srcStart, length: audioLen,
+                    sourceDuration: masterDur, hasVideo: false, aspect: safeAspect, volume: 1.0, fill: false
+                )
+                insert(audio)
+                added.insert(audio.id)
+            }
+        }
+
+        let shift = t0 - trimIn
+        let hadNoCaptions = captions.isEmpty
+        let shiftedCaptions: [CaptionLine] = clip.edit.captions.compactMap { line in
+            let words = line.words.compactMap { w -> CaptionWord? in
+                let s = max(trimIn, w.start), e = min(trimOut, w.end)
+                guard e > s + 0.005 else { return nil }
+                return CaptionWord(text: w.text, start: s + shift, end: e + shift)
+            }
+            return words.isEmpty ? nil : CaptionLine(words: words)
+        }
+        if !shiftedCaptions.isEmpty {
+            captions = Captions.normalized(captions + shiftedCaptions)
+            if hadNoCaptions {
+                captionStyle = clip.edit.captionStyle
+                captionPosition = clip.edit.captionPosition
+                captionSize = clip.edit.captionSize
+            }
+        }
+
+        let hadNoFX = fxClips.isEmpty && fx.isEmpty
+        for item in clip.edit.fxClips {
+            let s = max(trimIn, item.start), e = min(trimOut, item.end)
+            guard e - s >= 0.1 else { continue }
+            insertFX(FXClip(fx: item.fx, track: item.track, start: s + shift, end: e + shift,
+                            intensity: item.intensity, speed: item.speed))
+        }
+        if hadNoFX {
+            fx = clip.edit.fx
+            fxIntensity = clip.edit.fxIntensity
+            fxSpeed = clip.edit.fxSpeed
+        }
+        return added
+    }
+
     /// Places new media at `start`, on `track` or the first track above it with room (adding one if needed).
     mutating func insert(_ clip: TrackClip) {
         var c = clip

@@ -96,9 +96,9 @@ enum ClipPipeline {
     static func remeasure(_ a: ClipAnalysis, duration: Double) async -> ClipAnalysis {
         let rate = AudioSyncEngine.coarseRate
         guard let path = a.masterPath, a.offset + duration > 0,
-              let m8 = try? await AudioSyncEngine.readMono(URL(fileURLWithPath: path), sampleRate: rate, upTo: a.offset + duration)
+              let source8k = try? await AudioSyncEngine.readMono(URL(fileURLWithPath: path), sampleRate: rate,
+                                                                 from: a.offset, upTo: a.offset + duration)
         else { return a }
-        let source8k = AudioSyncEngine.segment(m8, start: Int((a.offset * rate).rounded()), count: Int(duration * rate))
         return await measure(a, source8k: source8k, duration: duration)
     }
 

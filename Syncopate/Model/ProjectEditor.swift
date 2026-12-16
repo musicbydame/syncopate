@@ -176,6 +176,39 @@ final class ProjectEditor {
         }
     }
 
+    /// Brings a Sync clip into Editor with its trims, synced audio offset, captions, and timed FX intact.
+    func importSynced(_ clip: Clip) {
+        Task {
+            let videoAsset = AVURLAsset(url: clip.url)
+            var duration = clip.duration ?? 0
+            var aspect = clip.size.flatMap { ($0.width > 0 && $0.height > 0) ? $0.width / $0.height : nil } ?? (9.0 / 16.0)
+            if duration <= 0, let d = try? await videoAsset.load(.duration), d.seconds.isFinite, d.seconds > 0 {
+                duration = d.seconds
+            }
+            if clip.size == nil, let v = try? await videoAsset.loadTracks(withMediaType: .video).first,
+               let (natural, pt) = try? await v.load(.naturalSize, .preferredTransform) {
+                let box = CGRect(origin: .zero, size: natural).applying(pt)
+                if box.width > 0, box.height > 0 { aspect = box.width / box.height }
+            }
+            guard duration.isFinite, duration > 0 else { return }
+
+            var masterDuration: Double?
+            if let path = clip.analysis?.masterPath, FileManager.default.fileExists(atPath: path) {
+                let mAsset = AVURLAsset(url: URL(fileURLWithPath: path))
+                if let d = try? await mAsset.load(.duration), d.seconds.isFinite, d.seconds > 0 {
+                    masterDuration = d.seconds
+                }
+            }
+            let startAt = project.duration
+            var addedIDs: Set<TrackClip.ID> = []
+            change { p in
+                addedIDs = p.importSynced(clip, duration: duration, aspect: aspect, masterDuration: masterDuration)
+            }
+            selection = addedIDs
+            seek(startAt)
+        }
+    }
+
     private(set) var buildingCut = false
     private(set) var cutStatus: String?
     /// cutStatus is an error (raws/ missing or without readable videos), not a result.
