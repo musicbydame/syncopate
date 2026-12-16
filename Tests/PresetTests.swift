@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @Test func presetsSetCaptionsAndCanvasOnTheEditorProject() {
@@ -16,4 +17,58 @@ import Testing
         #expect(p.captionStyle == preset.captionStyle && p.captionPosition == preset.captionPosition && p.landscape == preset.landscape)
         #expect(p.captionSize == 1.2)  // untouched
     }
+}
+
+@Test func stylePackRoundTripsAndPreservesClipSpecificEdits() throws {
+    var source = ClipEdit()
+    source.blend = 0.22
+    source.loudness = "-12"
+    source.fx = [.zoom, .flash]
+    source.captionStyle = .punch
+    source.captionPosition = .middle
+    source.captionSize = 1.15
+    source.trackID = TrackIDCard(enabled: true, artist: "Dame", title: "Midnight Pulse", label: "ID", startTime: 2.0, duration: 4.5)
+    source.watermark = BrandWatermark(enabled: true, handle: "@musicbydame", corner: .bottomRight, opacity: 0.8)
+
+    let pack = StylePack(name: "Club Signature", from: source)
+    let decoded = try StylePack.decodeJSON(try pack.encodeJSON())
+    #expect(decoded == pack)
+
+    var target = ClipEdit()
+    target.trimIn = 4.2
+    target.trimOut = 21.5
+    target.nudge = 0.03
+    target.captions = [Captions.manual("Drop incoming", at: 6.0)]
+    target.apply(decoded)
+
+    // Style fields applied:
+    #expect(target.blend == 0.22)
+    #expect(target.loudness == "-12")
+    #expect(target.fx == [.zoom, .flash])
+    #expect(target.captionStyle == .punch)
+    #expect(target.trackID == source.trackID)
+    #expect(target.watermark == source.watermark)
+    // Clip-specific fields preserved:
+    #expect(target.trimIn == 4.2)
+    #expect(target.trimOut == 21.5)
+    #expect(target.nudge == 0.03)
+    #expect(target.captions.count == 1)
+}
+
+@Test func trackIDVisibilityAnimatesInHoldsAndFadesOut() {
+    let before = TrackIDCard.visibility(at: 1.9, start: 2.0, duration: 4.0)
+    #expect(before.opacity == 0)
+
+    let entering = TrackIDCard.visibility(at: 2.1, start: 2.0, duration: 4.0)
+    #expect(entering.opacity > 0 && entering.opacity < 1)
+    #expect(entering.slide > 0 && entering.slide < 1)
+
+    let mid = TrackIDCard.visibility(at: 4.0, start: 2.0, duration: 4.0)
+    #expect(mid.opacity == 1 && mid.slide == 0)
+
+    let exiting = TrackIDCard.visibility(at: 5.9, start: 2.0, duration: 4.0)
+    #expect(exiting.opacity > 0 && exiting.opacity < 1)
+
+    let after = TrackIDCard.visibility(at: 6.1, start: 2.0, duration: 4.0)
+    #expect(after.opacity == 0)
 }

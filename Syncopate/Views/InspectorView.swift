@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Right zone: clip card, best reel cuts, presets, and context tabs (Audio, Captions, FX, Hooks).
 struct InspectorView: View {
@@ -7,6 +9,7 @@ struct InspectorView: View {
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
     @State private var tab: Tab = .audio
+    @State private var stylePackStatus: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -24,6 +27,20 @@ struct InspectorView: View {
                     PresetChips { p in
                         var e = clip.edit; e.apply(p); return e == clip.edit
                     } apply: { p in queue.updateEdit(clip.id) { $0.apply(p) } }
+                    HStack(spacing: 6) {
+                        EditorButton(title: "Save Pack…", systemImage: "square.and.arrow.down") {
+                            exportStylePack(for: clip)
+                        }
+                        EditorButton(title: "Load Pack…", systemImage: "square.and.arrow.up") {
+                            importStylePack(for: clip)
+                        }
+                        if let status = stylePackStatus {
+                            Text(status)
+                                .font(Theme.Fonts.body(11))
+                                .foregroundStyle(Theme.muted)
+                                .lineLimit(1)
+                        }
+                    }
                     bestCuts(for: clip)
                 }
                 .padding([.horizontal, .bottom], 16)
@@ -50,6 +67,38 @@ struct InspectorView: View {
         .editorPanel()
         .onChange(of: queue.selectedFX) { _, id in if id != nil { tab = .fx } }
         .onChange(of: queue.selectedCaption) { _, id in if id != nil { tab = .captions } }
+    }
+
+    private func exportStylePack(for clip: Clip) {
+        let panel = NSSavePanel()
+        panel.title = "Save Style Pack"
+        panel.nameFieldStringValue = "\(clip.name).\(StylePack.fileExtension)"
+        panel.allowedContentTypes = [UTType(filenameExtension: StylePack.fileExtension) ?? .json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let pack = StylePack(name: url.deletingPathExtension().lastPathComponent, from: clip.edit)
+        do {
+            try pack.encodeJSON().write(to: url, options: .atomic)
+            stylePackStatus = "Saved pack"
+        } catch {
+            stylePackStatus = "Save failed"
+        }
+    }
+
+    private func importStylePack(for clip: Clip) {
+        let panel = NSOpenPanel()
+        panel.title = "Load Style Pack"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [UTType(filenameExtension: StylePack.fileExtension) ?? .json, .json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            let pack = try StylePack.decodeJSON(data)
+            queue.updateEdit(clip.id) { $0.apply(pack) }
+            stylePackStatus = "Applied \(pack.name)"
+        } catch {
+            stylePackStatus = "Invalid pack"
+        }
     }
 
     @ViewBuilder private func bestCuts(for clip: Clip) -> some View {
@@ -183,6 +232,95 @@ private struct HookInspectorView: View {
                             queue.updateEdit(clip.id) { $0.hookTitle = text }
                             playback.seek(playback.trimIn)
                         }
+                    }
+                }
+            }
+
+            Divider().overlay(Theme.line)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Track ID Lower-Third").font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { clip.edit.trackID.enabled },
+                        set: { on in queue.updateEdit(clip.id) { $0.trackID.enabled = on } }
+                    ))
+                    .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                }
+                if clip.edit.trackID.enabled {
+                    TextField("Track title", text: Binding(
+                        get: { clip.edit.trackID.title },
+                        set: { v in queue.updateEdit(clip.id) { $0.trackID.title = v } }
+                    ))
+                    .editorInput().font(Theme.Fonts.body(12.5))
+                    TextField("Artist", text: Binding(
+                        get: { clip.edit.trackID.artist },
+                        set: { v in queue.updateEdit(clip.id) { $0.trackID.artist = v } }
+                    ))
+                    .editorInput().font(Theme.Fonts.body(12.5))
+                    TextField("Label or tag (optional, e.g. UNRELEASED)", text: Binding(
+                        get: { clip.edit.trackID.label },
+                        set: { v in queue.updateEdit(clip.id) { $0.trackID.label = v } }
+                    ))
+                    .editorInput().font(Theme.Fonts.body(12.5))
+                    HStack(spacing: 6) {
+                        EditorButton(title: "Start here", systemImage: "clock") {
+                            queue.updateEdit(clip.id) { $0.trackID.startTime = playback.time }
+                        }
+                        if let drop = clip.analysis?.grid?.drop {
+                            EditorButton(title: "At Drop", systemImage: "bolt") {
+                                let at = max(clip.edit.trimIn, drop - clip.edit.nudge)
+                                queue.updateEdit(clip.id) { $0.trackID.startTime = at }
+                                playback.seek(at)
+                            }
+                        }
+                        if clip.edit.trackID.startTime != nil {
+                            EditorButton(title: "Auto", systemImage: "arrow.uturn.backward") {
+                                queue.updateEdit(clip.id) { $0.trackID.startTime = nil }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Divider().overlay(Theme.line)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Brand Watermark").font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { clip.edit.watermark.enabled },
+                        set: { on in queue.updateEdit(clip.id) { $0.watermark.enabled = on } }
+                    ))
+                    .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                }
+                if clip.edit.watermark.enabled {
+                    TextField("@handle", text: Binding(
+                        get: { clip.edit.watermark.handle },
+                        set: { v in queue.updateEdit(clip.id) { $0.watermark.handle = v } }
+                    ))
+                    .editorInput().font(Theme.Fonts.body(12.5))
+                    Picker("Corner", selection: Binding(
+                        get: { clip.edit.watermark.corner },
+                        set: { c in queue.updateEdit(clip.id) { $0.watermark.corner = c } }
+                    )) {
+                        ForEach(BrandWatermark.Corner.allCases, id: \.self) { c in
+                            Text(c.rawValue).tag(c)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .font(Theme.Fonts.body(12))
+                    HStack(spacing: 8) {
+                        Text("Opacity").font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
+                        Slider(value: Binding(
+                            get: { clip.edit.watermark.opacity },
+                            set: { v in queue.updateEdit(clip.id) { $0.watermark.opacity = v } }
+                        ), in: 0.2...1.0)
+                        Text("\(Int((clip.edit.watermark.opacity * 100).rounded()))%")
+                            .font(Theme.Fonts.mono(11)).foregroundStyle(Theme.muted)
+                            .frame(width: 34, alignment: .trailing)
                     }
                 }
             }

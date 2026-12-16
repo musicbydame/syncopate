@@ -408,11 +408,17 @@ final class Playback {
         video.renderSize = size
         video.frameDuration = CMTime(value: 1, timescale: CMTimeScale(settings.resolvedFPS(source: clip.fps)))
         var overlay: (@MainActor @Sendable (Double) -> CGImage?)?
-        if !edit.captions.isEmpty || !hookText.isEmpty {
+        let hasAnyOverlay = !edit.captions.isEmpty || !hookText.isEmpty || edit.trackID.hasContent || edit.watermark.hasContent
+        if hasAnyOverlay {
+            let trackID = edit.trackID
+            let trackStart = trackID.startTime ?? (trimIn + 0.4)
+            let watermark = edit.watermark
             overlay = { @MainActor @Sendable t in
                 let hasCap = !edit.captions.isEmpty && Captions.active(in: edit.captions, style: edit.captionStyle, at: t) != nil
                 let hasHook = !hookText.isEmpty && HookBannerOverlay.opacity(trimIn: trimIn, at: t) > 0.005
-                guard hasCap || hasHook else { return nil }
+                let hasTrackID = trackID.hasContent && TrackIDCard.visibility(at: t, start: trackStart, duration: trackID.duration).opacity > 0.005
+                let hasWatermark = watermark.hasContent
+                guard hasCap || hasHook || hasTrackID || hasWatermark else { return nil }
                 let view = ZStack {
                     if hasCap {
                         CaptionOverlay(lines: edit.captions, style: edit.captionStyle, position: edit.captionPosition,
@@ -420,6 +426,12 @@ final class Playback {
                     }
                     if hasHook {
                         HookBannerOverlay(text: hookText, trimIn: trimIn, time: t)
+                    }
+                    if hasTrackID {
+                        TrackIDOverlay(card: trackID, trimIn: trimIn, time: t)
+                    }
+                    if hasWatermark {
+                        WatermarkOverlay(watermark: watermark)
                     }
                 }.frame(width: size.width, height: size.height)
                 let r = ImageRenderer(content: view)

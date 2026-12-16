@@ -74,6 +74,9 @@ struct ClipEdit: Codable, Sendable, Hashable {
     /// On-device Vision subject tracking for 16:9 → 9:16 reframing.
     var smartReframe = false
     var reframeKeyframes: [ReframeKeyframe] = []
+    /// Animated Track ID lower-third card and subtle corner brand watermark.
+    var trackID = TrackIDCard()
+    var watermark = BrandWatermark()
 
     init() {}
 
@@ -91,6 +94,7 @@ struct ClipEdit: Codable, Sendable, Hashable {
         fxIntensity = v(.fxIntensity, fxIntensity); fxSpeed = v(.fxSpeed, fxSpeed)
         hookTitle = v(.hookTitle, hookTitle); hookVariants = v(.hookVariants, hookVariants)
         smartReframe = v(.smartReframe, smartReframe); reframeKeyframes = v(.reframeKeyframes, reframeKeyframes)
+        trackID = v(.trackID, trackID); watermark = v(.watermark, watermark)
     }
 
     /// Same values the Audio tab's Studio / Club segment sets.
@@ -100,6 +104,22 @@ struct ClipEdit: Codable, Sendable, Hashable {
         fx = p.fx
         captionStyle = p.captionStyle
         captionPosition = p.captionPosition
+    }
+
+    /// Applies a `.syncopatepreset` StylePack while keeping clip-specific trims, sync nudge, captions text, and reframe.
+    mutating func apply(_ pack: StylePack) {
+        blend = pack.blend
+        loudness = pack.loudness
+        truePeak = pack.truePeak
+        fx = pack.fx
+        fxFromDrop = pack.fxFromDrop
+        fxIntensity = pack.fxIntensity
+        fxSpeed = pack.fxSpeed
+        captionStyle = pack.captionStyle
+        captionPosition = pack.captionPosition
+        captionSize = pack.captionSize
+        trackID = pack.trackID
+        watermark = pack.watermark
     }
 
     var fxTrackCount: Int { FXClip.trackCount(in: fxClips) }

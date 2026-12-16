@@ -63,6 +63,96 @@ struct HookBannerOverlay: View {
     }
 }
 
+/// Animated Track ID lower-third card (artist, track title, optional label badge) inside the IG/TikTok safe zone.
+struct TrackIDOverlay: View {
+    var card: TrackIDCard
+    var trimIn: Double
+    var time: Double
+
+    var body: some View {
+        let start = card.startTime ?? (trimIn + 0.4)
+        let vis = card.hasContent ? TrackIDCard.visibility(at: time, start: start, duration: card.duration) : (opacity: 0.0, slide: 1.0)
+        GeometryReader { g in
+            if vis.opacity > 0.005 {
+                let s = g.size.width / 1080
+                let cleanTitle = card.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanArtist = card.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanLabel = card.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                HStack(spacing: 18 * s) {
+                    RoundedRectangle(cornerRadius: 2 * s)
+                        .fill(Theme.accent)
+                        .frame(width: 6 * s)
+                    VStack(alignment: .leading, spacing: 6 * s) {
+                        HStack(spacing: 10 * s) {
+                            Text("TRACK ID")
+                                .font(.system(size: 20 * s, weight: .bold, design: .monospaced))
+                                .tracking(1.6 * s)
+                                .foregroundStyle(Theme.accent)
+                            if !cleanLabel.isEmpty {
+                                Text(cleanLabel.uppercased())
+                                    .font(.system(size: 19 * s, weight: .semibold, design: .monospaced))
+                                    .tracking(1.1 * s)
+                                    .foregroundStyle(.white.opacity(0.75))
+                            }
+                        }
+                        if !cleanTitle.isEmpty {
+                            Text(cleanTitle)
+                                .font(Theme.Fonts.medium(42 * s))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                        }
+                        if !cleanArtist.isEmpty {
+                            Text(cleanArtist)
+                                .font(Theme.Fonts.body(30 * s))
+                                .foregroundStyle(.white.opacity(0.82))
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 26 * s)
+                .padding(.vertical, 20 * s)
+                .background(RoundedRectangle(cornerRadius: 12 * s, style: .continuous).fill(Color.black.opacity(0.76)))
+                .overlay(RoundedRectangle(cornerRadius: 12 * s, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 1.5 * s))
+                .shadow(color: .black.opacity(0.45), radius: 18 * s, y: 8 * s)
+                .frame(maxWidth: g.size.width * 0.78, alignment: .leading)
+                .offset(x: -CGFloat(vis.slide) * 48 * s)
+                .opacity(vis.opacity)
+                // Positioned above IG (1500) & TikTok (1440) bottom caption chrome and clear of right-side actions.
+                .position(x: g.size.width * 0.44, y: g.size.height / 1920 * 1290)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Subtle persistent corner brand watermark inside the 9:16 safe zone.
+struct WatermarkOverlay: View {
+    var watermark: BrandWatermark
+
+    var body: some View {
+        let handle = watermark.handle.trimmingCharacters(in: .whitespacesAndNewlines)
+        GeometryReader { g in
+            if watermark.enabled && !handle.isEmpty {
+                let s = g.size.width / 1080
+                let padX = 54 * s
+                let topY = g.size.height / 1920 * 246
+                let bottomY = g.size.height / 1920 * 1385
+                let isLeading = watermark.corner == .topLeft || watermark.corner == .bottomLeft
+                let isTop = watermark.corner == .topLeft || watermark.corner == .topRight
+                Text(handle)
+                    .font(.system(size: 30 * s, weight: .semibold, design: .monospaced))
+                    .tracking(0.8 * s)
+                    .foregroundStyle(.white.opacity(min(max(watermark.opacity, 0.15), 1.0)))
+                    .shadow(color: .black.opacity(0.65), radius: 8 * s, y: 2 * s)
+                    .frame(maxWidth: g.size.width - padX * 2, alignment: isLeading ? .leading : .trailing)
+                    .position(x: g.size.width / 2, y: isTop ? topY : bottomY)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 // MARK: Curves
 
 private func clamp(_ x: Double) -> Double { min(max(x, 0), 1) }

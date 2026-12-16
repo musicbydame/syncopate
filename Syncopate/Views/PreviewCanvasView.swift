@@ -18,6 +18,12 @@ struct PreviewCanvasView: View {
                 if !e.hookTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     HookBannerOverlay(text: e.hookTitle, trimIn: e.trimIn, time: playback.time)
                 }
+                if e.trackID.hasContent {
+                    TrackIDOverlay(card: e.trackID, trimIn: e.trimIn, time: playback.time)
+                }
+                if e.watermark.hasContent {
+                    WatermarkOverlay(watermark: e.watermark)
+                }
             }
             SafeZoneOverlay(mode: zones)
         }
