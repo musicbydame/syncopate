@@ -1,0 +1,265 @@
+import AVFoundation
+import Accelerate
+import CryptoKit
+import Foundation
+
+/// Local-first vocal isolation for cleaner lyric/speech transcription on dense music mixes.
+/// Runs built-in vDSP Center-Channel Vocal Focus instantly with zero downloads, or uses a locally installed `demucs` CLI when present.
+enum VocalIsolator {
+    enum Method: String, Sendable {
+        case centerFocus = "Center-Vocal Focus"
+        case demucs = "Demucs AI"
+    }
+
+    enum Failure: LocalizedError {
+        case noAudio, demucsFailed(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .noAudio: "No readable audio found to isolate vocals."
+            case .demucsFailed(let msg): "Demucs separation failed: \(msg)"
+            }
+        }
+    }
+
+    /// Detects a locally installed `demucs` CLI in trusted Homebrew / user bin paths.
+    static var demucsCLI: URL? {
+        let paths = [
+            "/opt/homebrew/bin/demucs",
+            "/usr/local/bin/demucs",
+            "\(Prefs.home)/.local/bin/demucs",
+            "/usr/bin/demucs",
+        ]
+        return paths.map(URL.init(fileURLWithPath:)).first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    /// Pure DSP vocal isolation: attenuates hard-panned stereo accompaniment via Mid/Side adaptive masking
+    /// and applies a 180 Hz–6.5 kHz Butterworth vocal-presence band-pass filter.
+    static func isolateCenterVocals(channels: [[Float]], sampleRate: Double) -> [Float] {
+        guard let first = channels.first, !first.isEmpty, sampleRate > 1000 else { return [] }
+        let n = first.count
+        var focused: [Float]
+
+        if channels.count >= 2, channels[1].count >= n {
+            let left = channels[0]
+            let right = channels[1]
+            // Mid = (L + R) * 0.5, Side = (L - R) * 0.5
+            var mid = [Float](repeating: 0, count: n)
+            var side = [Float](repeating: 0, count: n)
+            var half: Float = 0.5
+            vDSP_vadd(left, 1, right, 1, &mid, 1, vDSP_Length(n))
+            vDSP_vsmul(mid, 1, &half, &mid, 1, vDSP_Length(n))
+            vDSP_vsub(right, 1, left, 1, &side, 1, vDSP_Length(n))
+            vDSP_vsmul(side, 1, &half, &side, 1, vDSP_Length(n))
+
+            // Smooth 20 ms envelopes for stable center-vs-side masking without zipper distortion.
+            let win = max(16, Int((sampleRate * 0.020).rounded()))
+            let midEnv = movingRMS(mid, window: win)
+            let sideEnv = movingRMS(side, window: win)
+
+            focused = [Float](repeating: 0, count: n)
+            for i in 0..<n {
+                let m = midEnv[i]
+                let s = sideEnv[i]
+                let ratio = m / (m + 1.6 * s + 1e-6)
+                // Quadratic soft mask suppresses wide stereo instruments while keeping center vocals intact.
+                let mask = ratio * ratio
+                focused[i] = mid[i] * mask
+            }
+        } else {
+            focused = first
+        }
+
+        // Apply 2nd-order Butterworth high-pass (180 Hz) and low-pass (6500 Hz) via vDSP.Biquad.
+        focused = biquadFilter(focused, coefficients: highPassCoefficients(cutoff: 180, sampleRate: sampleRate))
+        if sampleRate > 14_000 {
+            focused = biquadFilter(focused, coefficients: lowPassCoefficients(cutoff: 6500, sampleRate: sampleRate))
+        }
+
+        // Peak-normalize to 0.90 for optimal speech recognizer SNR.
+        let peak = vDSP.maximumMagnitude(focused)
+        if peak > 1e-5 {
+            focused = vDSP.multiply(0.90 / peak, focused)
+        }
+        return focused
+    }
+
+    /// Isolates vocals from `sourceURL` into a cached WAV stem aligned to `sourceURL` time 0.
+    /// Uses local `demucs` if `preferDemucs` is true and installed; otherwise runs built-in vDSP Center-Vocal Focus.
+    static func isolateToCache(from sourceURL: URL, preferDemucs: Bool = true,
+                               maxSeconds: Double = 600) async throws -> (url: URL, method: Method) {
+        let cacheDir = URL(fileURLWithPath: (UserDefaults.standard.string(forKey: Prefs.proxyCache) ?? Prefs.defaultProxyCache) + "/Vocals", isDirectory: true)
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+
+        let attrs = try? FileManager.default.attributesOfItem(atPath: sourceURL.path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let useDemucs = preferDemucs && demucsCLI != nil
+        let tag = useDemucs ? "demucs" : "vdsp-v1"
+        let key = "\(sourceURL.path)|\(size)|\(Int(mtime))|\(tag)"
+        let hash = SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let outURL = cacheDir.appendingPathComponent("vocals-\(hash).wav")
+
+        if FileManager.default.fileExists(atPath: outURL.path) {
+            return (outURL, useDemucs ? .demucs : .centerFocus)
+        }
+
+        if useDemucs, let cli = demucsCLI {
+            do {
+                try await runDemucs(cli: cli, input: sourceURL, destination: outURL)
+                return (outURL, .demucs)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Fall back seamlessly to built-in vDSP if local Demucs errors (e.g. broken Python env).
+            }
+        }
+
+        let rate = 24_000.0
+        let channels = try await AudioSyncEngine.readChannels(sourceURL, sampleRate: rate, from: 0, upTo: maxSeconds)
+        guard let first = channels.first, !first.isEmpty else { throw Failure.noAudio }
+        let isolated = isolateCenterVocals(channels: channels, sampleRate: rate)
+        try writeMonoWAV(isolated, sampleRate: rate, to: outURL)
+        return (outURL, .centerFocus)
+    }
+
+    // MARK: Private DSP & File Helpers
+
+    private static func movingRMS(_ x: [Float], window: Int) -> [Float] {
+        let n = x.count
+        guard n > 0 else { return [] }
+        let sq = vDSP.square(x)
+        var prefix = [Double](repeating: 0, count: n + 1)
+        for i in 0..<n { prefix[i + 1] = prefix[i] + Double(sq[i]) }
+        let half = max(1, window / 2)
+        var out = [Float](repeating: 0, count: n)
+        for i in 0..<n {
+            let lo = max(0, i - half)
+            let hi = min(n, i + half + 1)
+            let mean = (prefix[hi] - prefix[lo]) / Double(max(1, hi - lo))
+            out[i] = Float(sqrt(max(0, mean)))
+        }
+        return out
+    }
+
+    /// 2nd-order Butterworth high-pass biquad `[b0, b1, b2, a1, a2]` normalized by `a0`.
+    private static func highPassCoefficients(cutoff: Double, sampleRate: Double) -> [Double] {
+        let w0 = 2.0 * .pi * cutoff / sampleRate
+        let cosW = cos(w0)
+        let alpha = sin(w0) / sqrt(2.0)
+        let a0 = 1.0 + alpha
+        return [
+            ((1.0 + cosW) / 2.0) / a0,
+            (-(1.0 + cosW)) / a0,
+            ((1.0 + cosW) / 2.0) / a0,
+            (-2.0 * cosW) / a0,
+            (1.0 - alpha) / a0,
+        ]
+    }
+
+    /// 2nd-order Butterworth low-pass biquad `[b0, b1, b2, a1, a2]` normalized by `a0`.
+    private static func lowPassCoefficients(cutoff: Double, sampleRate: Double) -> [Double] {
+        let w0 = 2.0 * .pi * cutoff / sampleRate
+        let cosW = cos(w0)
+        let alpha = sin(w0) / sqrt(2.0)
+        let a0 = 1.0 + alpha
+        return [
+            ((1.0 - cosW) / 2.0) / a0,
+            (1.0 - cosW) / a0,
+            ((1.0 - cosW) / 2.0) / a0,
+            (-2.0 * cosW) / a0,
+            (1.0 - alpha) / a0,
+        ]
+    }
+
+    private static func biquadFilter(_ x: [Float], coefficients: [Double]) -> [Float] {
+        guard !x.isEmpty, var setup = vDSP.Biquad(coefficients: coefficients, channelCount: 1, sectionCount: 1, ofType: Float.self) else {
+            return x
+        }
+        return setup.apply(input: x)
+    }
+
+    private static func writeMonoWAV(_ samples: [Float], sampleRate: Double, to url: URL) throws {
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent)-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+        do {
+            let file = try AVAudioFile(forWriting: tmp, settings: [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: sampleRate,
+                AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsBigEndianKey: false,
+            ], commonFormat: .pcmFormatFloat32, interleaved: false)
+            let chunkSize = 65_536
+            var offset = 0
+            while offset < samples.count {
+                let count = min(chunkSize, samples.count - offset)
+                let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(count))!
+                buf.frameLength = AVAudioFrameCount(count)
+                samples.withUnsafeBufferPointer { ptr in
+                    buf.floatChannelData![0].update(from: ptr.baseAddress! + offset, count: count)
+                }
+                try file.write(from: buf)
+                offset += count
+            }
+        }
+        if FileManager.default.fileExists(atPath: url.path) {
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
+        } else {
+            try FileManager.default.moveItem(at: tmp, to: url)
+        }
+    }
+
+    private static func runDemucs(cli: URL, input: URL, destination: URL) async throws {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("syncopate-demucs-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+
+        let proc = Process()
+        proc.executableURL = cli
+        proc.arguments = ["--two-stems=vocals", "-o", work.path, input.path]
+        let errPipe = Pipe()
+        proc.standardError = errPipe
+        proc.standardOutput = FileHandle.nullDevice
+
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                proc.terminationHandler = { p in
+                    let err = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    if p.terminationStatus == 0 {
+                        cont.resume()
+                    } else if p.terminationReason == .uncaughtSignal {
+                        cont.resume(throwing: CancellationError())
+                    } else {
+                        cont.resume(throwing: Failure.demucsFailed(String(err.prefix(200))))
+                    }
+                }
+                do { try proc.run() } catch {
+                    proc.terminationHandler = nil
+                    cont.resume(throwing: Failure.demucsFailed(error.localizedDescription))
+                }
+            }
+        } onCancel: {
+            if proc.isRunning { proc.terminate() }
+        }
+
+        // Demucs outputs to `<work>/<model>/<trackname>/vocals.wav`.
+        guard let vocalsURL = findVocalsWAV(in: work) else { throw Failure.demucsFailed("Demucs did not emit vocals.wav") }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destination.path) {
+            _ = try fm.replaceItemAt(destination, withItemAt: vocalsURL)
+        } else {
+            try fm.moveItem(at: vocalsURL, to: destination)
+        }
+    }
+
+    private static func findVocalsWAV(in root: URL) -> URL? {
+        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return nil }
+        for case let fileURL as URL in enumerator where fileURL.lastPathComponent == "vocals.wav" {
+            return fileURL
+        }
+        return nil
+    }
+}

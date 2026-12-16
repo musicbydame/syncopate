@@ -75,6 +75,7 @@ targets:
       - Syncopate/Model/AudioReelGenerator.swift
       - Syncopate/Model/HookCoach.swift
       - Syncopate/Model/FCPXMLExporter.swift
+      - Syncopate/Model/VocalIsolator.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.syncopate.app.tests

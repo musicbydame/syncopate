@@ -11,7 +11,9 @@ struct CaptionsInspectorView: View {
 
     @State private var job: Task<Void, Never>?
     private var run: DropQueue.CaptionRun? { queue.captionRuns[clip.id] }
-    private var busy: Bool { job != nil || run != nil }
+    private var busy: Bool { job != nil || run != nil || isolating }
+    @State private var isolating = false
+    @State private var isolatedMethod: String?
     @State private var error: ErrorFix?
     @State private var stemTargeted = false
     @State private var lyrics: String?
@@ -31,7 +33,7 @@ struct CaptionsInspectorView: View {
             styleGroup
             layoutGroup
         }
-        .onChange(of: clip.id) { _, _ in job?.cancel(); job = nil; error = nil; lyricsInput = "" }
+        .onChange(of: clip.id) { _, _ in job?.cancel(); job = nil; isolating = false; isolatedMethod = nil; error = nil; lyricsInput = "" }
         .onChange(of: lyricsKey, initial: true) { _, k in lyrics = (UserDefaults.standard.dictionary(forKey: Prefs.lyrics) as? [String: String])?[k] }
     }
 
@@ -70,7 +72,7 @@ struct CaptionsInspectorView: View {
             if busy {
                 VStack(alignment: .leading, spacing: 6) {
                     GlassBar(fraction: run?.progress ?? 0, tone: .violet, height: 6)
-                    Text(run?.label ?? "Reading lyrics from Genius…").font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
+                    Text(isolating ? "Isolating vocals…" : (run?.label ?? "Reading lyrics from Genius…")).font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
                 }
                 .transition(.opacity)
             }
@@ -79,15 +81,26 @@ struct CaptionsInspectorView: View {
             }
             if let error { error }
             else if let issue = queue.captionErrors[clip.id] { failed(issue) }
-            HStack {
+            HStack(spacing: 6) {
                 if !clip.isLinked { EditorButton(title: "Link music…") { queue.pickMaster(for: clip.id) } }
                 Spacer()
                 if edit.vocalPath != nil {
-                    EditorButton(title: "Remove stem") { queue.updateEdit(clip.id) {
-                        $0.vocalPath = nil
-                        if $0.captionSource == .stem { $0.captionSource = .automatic }
-                    } }
+                    if let method = isolatedMethod {
+                        Text(method).font(Theme.Fonts.mono(10.5)).foregroundStyle(Theme.mint)
+                    }
+                    EditorButton(title: "Remove stem") {
+                        isolatedMethod = nil
+                        queue.updateEdit(clip.id) {
+                            $0.vocalPath = nil
+                            if $0.captionSource == .stem { $0.captionSource = .automatic }
+                        }
+                    }
                 } else {
+                    EditorButton(title: "Isolate Vocals", systemImage: "waveform.and.mic") { isolateVocals() }
+                        .disabled(!clip.isLinked)
+                        .help(VocalIsolator.demucsCLI != nil
+                              ? "Isolates vocals locally using Demucs AI (with instant vDSP fallback)"
+                              : "Isolates center vocals locally using built-in vDSP Center-Vocal Focus")
                     EditorButton(title: "Stem…") { pickStem() }.disabled(!clip.isLinked)
                 }
             }.disabled(busy)
@@ -225,7 +238,33 @@ struct CaptionsInspectorView: View {
         }
     }
 
-    private func cancel() { job?.cancel(); job = nil; queue.cancelCaptions(clip.id) }
+    private func cancel() { job?.cancel(); job = nil; isolating = false; queue.cancelCaptions(clip.id) }
+
+    private func isolateVocals() {
+        guard let masterPath = clip.analysis?.masterPath else { return }
+        let masterURL = URL(fileURLWithPath: masterPath)
+        let clipID = clip.id
+        error = nil
+        isolating = true
+        job?.cancel()
+        job = Task {
+            defer { isolating = false; job = nil }
+            do {
+                let res = try await VocalIsolator.isolateToCache(from: masterURL)
+                guard !Task.isCancelled else { return }
+                isolatedMethod = res.method.rawValue
+                queue.updateEdit(clipID) {
+                    $0.vocalPath = res.url.path
+                    $0.captionSource = .stem
+                }
+                queue.autoTranscribe(clipID)
+            } catch is CancellationError {
+                return
+            } catch {
+                self.error = ErrorFix(error.localizedDescription, fix: "Retry") { isolateVocals() }
+            }
+        }
+    }
 
     private func pickStem() {
         let panel = NSOpenPanel()
