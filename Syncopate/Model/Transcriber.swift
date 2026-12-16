@@ -69,8 +69,7 @@ enum Transcriber {
             throw Failure.whisper("model download failed")
         }
         try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
-        let part = dest.appendingPathExtension("part")
-        try? FileManager.default.removeItem(at: part)
+        let part = dest.deletingLastPathComponent().appendingPathComponent(".\(dest.lastPathComponent)-\(UUID().uuidString).part")
         FileManager.default.createFile(atPath: part.path, contents: nil)
         var completed = false
         defer { if !completed { try? FileManager.default.removeItem(at: part) } }
@@ -134,14 +133,25 @@ enum Transcriber {
         // VAD on a stem only: on a full mix Silero hears no voice at all (tested on real masters).
         if vad { args += ["--vad", "-vm", modelsDir.appendingPathComponent(vadFile).path] }
         // DTW word timing needs flash attention off, which on music sometimes decodes nothing; then retry without it.
-        for extra in [["-nfa", "-dtw", m.dtw], []] {
+        let outJSON = work.appendingPathComponent("out.json")
+        var lastError: Error?
+        for (passIdx, extra) in [["-nfa", "-dtw", m.dtw], []].enumerated() {
             try Task.checkCancellation()
-            try await run(cli, args + extra, progress: progress)
-            let words = try Captions.words(fromWhisperJSON: Data(contentsOf: work.appendingPathComponent("out.json")))
-            // Anything whisper places past the clip is a repeat of an earlier line.
-            let inClip = words.filter { $0.start < duration }.map { CaptionWord(text: $0.text, start: $0.start, end: min($0.end, duration)) }
-            if !inClip.isEmpty { return Captions.applyDictionary(inClip, dictionary) }
+            try? FileManager.default.removeItem(at: outJSON)
+            do {
+                try await run(cli, args + extra, progress: progress)
+                let words = try Captions.words(fromWhisperJSON: Data(contentsOf: outJSON))
+                // Anything whisper places past the clip is a repeat of an earlier line.
+                let inClip = words.filter { $0.start < duration }.map { CaptionWord(text: $0.text, start: $0.start, end: min($0.end, duration)) }
+                if !inClip.isEmpty { return Captions.applyDictionary(inClip, dictionary) }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+                if passIdx == 1 { throw error }
+            }
         }
+        if let lastError, !FileManager.default.fileExists(atPath: outJSON.path) { throw lastError }
         return []
     }
 
@@ -206,7 +216,9 @@ enum Transcriber {
             collect.cancel()
             Task { await analyzer.cancelAndFinishNow() }
         }
-        let words = try await collect.value.filter { $0.start < duration }
+        let words = try await collect.value
+            .filter { $0.start < duration }
+            .map { CaptionWord(text: $0.text, start: $0.start, end: min($0.end, duration)) }
         return Captions.applyDictionary(words, dictionary)
     }
 
@@ -310,7 +322,7 @@ enum Transcriber {
             }
         } onCancel: {
             log.markCancelled()
-            p.terminate()
+            if p.isRunning { p.terminate() }
         }
     }
 

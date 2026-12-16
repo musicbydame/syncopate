@@ -139,7 +139,8 @@ enum AudioSyncEngine {
     static func writeMonoCAF(_ x: [Float], to url: URL, sampleRate: Double = fineRate) throws {
         let fmt = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
         let file = try AVAudioFile(forWriting: url, settings: fmt.settings)
-        let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(max(1, x.count)))!
+        guard !x.isEmpty else { return }
+        let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(x.count))!
         buf.frameLength = AVAudioFrameCount(x.count)
         x.withUnsafeBufferPointer { buf.floatChannelData![0].update(from: $0.baseAddress!, count: x.count) }
         try file.write(from: buf)
@@ -208,13 +209,13 @@ enum AudioSyncEngine {
         return (bestLag, best / Float(n))
     }
 
-    /// Normalized cross-correlation of the overlapping region at `lag`.
+    /// Normalized cross-correlation of the overlapping region at `lag` (abs handles 180°-inverted PA/mic polarity).
     static func ncc(master m: [Float], scratch s: [Float], lag: Int) -> Double {
         let s0 = max(0, -lag), s1 = min(s.count, m.count - lag)
         guard s1 - s0 > 16 else { return 0 }
         let a = s[s0..<s1], b = m[(s0 + lag)..<(s1 + lag)]
         let denom = sqrt(Double(vDSP.sumOfSquares(a)) * Double(vDSP.sumOfSquares(b)))
-        return denom > 0 ? max(0, Double(vDSP.dot(a, b)) / denom) : 0
+        return denom > 0 ? abs(Double(vDSP.dot(a, b))) / denom : 0
     }
 
     /// Refines a coarse offset at 48 kHz (±20 ms search) with parabolic sub-sample interpolation.

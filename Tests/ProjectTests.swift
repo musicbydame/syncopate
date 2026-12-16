@@ -176,3 +176,17 @@ private func clip(_ track: Int, _ start: Double, _ length: Double) -> TrackClip 
     #expect(project.captions.count == 1 && abs(project.captions[0].start - 2.0) < 1e-6 && project.captionStyle == .punch)
     #expect(project.fxClips.count == 1 && abs(project.fxClips[0].start - 1.0) < 1e-6 && abs(project.fxClips[0].end - 5.0) < 1e-6)
 }
+
+@Test func splitClearsInteriorFadesAtCutPoint() throws {
+    var p = Project()
+    var c = TrackClip(path: "/tmp/a.mov", track: 0, start: 0, sourceIn: 0, length: 6, sourceDuration: 6)
+    c.fadeIn = 0.5
+    c.fadeOut = 0.5
+    p.insert(c)
+    let splitID = p.split(c.id, at: 3.0)
+    let rightID = try #require(splitID)
+    let left = try #require(p.clips.first { $0.id == c.id })
+    let right = try #require(p.clips.first { $0.id == rightID })
+    #expect(left.fadeIn == 0.5 && left.fadeOut == 0)
+    #expect(right.fadeIn == 0 && right.fadeOut == 0.5)
+}

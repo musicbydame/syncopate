@@ -1020,8 +1020,12 @@ final class ProjectEditor {
             let at = CMTimeMaximum(sec(c.start) + (r.start - want.start), end)
             if at > end { t.insertEmptyTimeRange(CMTimeRange(start: end, end: at)) }
             try t.insertTimeRange(r, of: src, at: at)
-            if c.freeze || abs(c.speed - 1.0) > 0.001 {
+            if c.freeze {
                 t.scaleTimeRange(CMTimeRange(start: at, duration: r.duration), toDuration: sec(c.length))
+            } else if abs(c.speed - 1.0) > 0.001 {
+                // Scale proportionally to the actual intersected source span so shorter AAC tracks stay in lip-sync.
+                let scaled = CMTimeMultiplyByFloat64(r.duration, multiplier: 1.0 / max(0.1, c.speed))
+                t.scaleTimeRange(CMTimeRange(start: at, duration: r.duration), toDuration: scaled)
             }
             return true
         }
@@ -1054,16 +1058,28 @@ final class ProjectEditor {
                         let param = params[c.track] ?? AVMutableAudioMixInputParameters(track: t)
                         params[c.track] = param
                         let vol = Float(c.volume)
+                        let cStart = sec(c.start), cEnd = sec(c.end)
+                        var inEnd = cStart
                         if c.fadeIn > 0.01 {
-                            param.setVolumeRamp(fromStartVolume: 0, toEndVolume: vol,
-                                                timeRange: CMTimeRange(start: sec(c.start), duration: sec(min(c.fadeIn, c.length / 2))))
+                            let d = min(c.fadeIn, c.length / 2)
+                            let t1 = CMTimeMinimum(cEnd, sec(c.start + d))
+                            if t1 > cStart {
+                                param.setVolumeRamp(fromStartVolume: 0, toEndVolume: vol,
+                                                    timeRange: CMTimeRange(start: cStart, end: t1))
+                                inEnd = t1
+                            } else {
+                                param.setVolume(vol, at: cStart)
+                            }
                         } else {
-                            param.setVolume(vol, at: sec(c.start))
+                            param.setVolume(vol, at: cStart)
                         }
                         if c.fadeOut > 0.01 {
                             let d = min(c.fadeOut, c.length / 2)
-                            param.setVolumeRamp(fromStartVolume: vol, toEndVolume: 0,
-                                                timeRange: CMTimeRange(start: sec(c.end - d), duration: sec(d)))
+                            let t0 = CMTimeMaximum(inEnd, sec(c.end - d))
+                            if cEnd > t0 {
+                                param.setVolumeRamp(fromStartVolume: vol, toEndVolume: 0,
+                                                    timeRange: CMTimeRange(start: t0, end: cEnd))
+                            }
                         }
                     }
                 }

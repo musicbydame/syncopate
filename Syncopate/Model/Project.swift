@@ -70,8 +70,8 @@ struct TrackClip: Codable, Identifiable, Hashable, Sendable {
     }
 
     var end: Double { start + length }
-    /// Source media span consumed by this clip on the timeline.
-    var sourceSpan: Double { freeze ? min(0.04, max(0.01, sourceDuration - sourceIn)) : length * max(0.1, speed) }
+    /// Source media span consumed by this clip on the timeline (≥50 ms for freeze frames so 24 fps always has a frame).
+    var sourceSpan: Double { freeze ? min(0.05, max(0.01, sourceDuration - sourceIn)) : length * max(0.1, speed) }
 
     /// PiP center that tucks the frame into a corner (`cx`, `cy` are 0 or 1) with a 4% margin.
     func corner(_ cx: Double, _ cy: Double, canvas: CGSize) -> (x: Double, y: Double) {
@@ -264,7 +264,9 @@ struct Project: Codable, Hashable, Sendable {
         right.start = t
         right.sourceIn = c.freeze ? c.sourceIn : c.sourceIn + (t - c.start) * max(0.1, c.speed)
         right.length = c.end - t
+        right.fadeIn = 0
         clips[i].length = t - c.start
+        clips[i].fadeOut = 0
         clips.append(right)
         return right.id
     }

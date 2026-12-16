@@ -29,6 +29,7 @@ final class Playback {
     @ObservationIgnored private var tracks: (master: CMPersistentTrackID?, hpf: CMPersistentTrackID?, camera: CMPersistentTrackID?)
     @ObservationIgnored private var lastVolumes: [CMPersistentTrackID: Float] = [:]
     @ObservationIgnored private var mixedTrim: [Double] = []
+    @ObservationIgnored private var mixHasLiveSwitch = false
     @ObservationIgnored private var looper: AVPlayerLooper?
     @ObservationIgnored private var hudTask: Task<Void, Never>?
     @ObservationIgnored private var activeExportID: UUID?
@@ -141,11 +142,11 @@ final class Playback {
         }
         func addAudio(_ url: URL, source: CMTimeRange, at: CMTime) async throws -> CMPersistentTrackID? {
             let src = AVURLAsset(url: url)  // must outlive the insert: a track doesn't retain its asset (-12780)
-            guard let a = try await src.loadTracks(withMediaType: .audio).first,
-                  let t = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
+            guard let a = try await src.loadTracks(withMediaType: .audio).first else { return nil }
             let available = try await a.load(.timeRange)
             let range = source.intersection(available)
-            guard range.duration > .zero else { return nil }
+            guard range.duration > .zero,
+                  let t = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
             try t.insertTimeRange(range, of: a, at: at + (range.start - source.start))
             return withExtendedLifetime(src) { t.trackID }
         }
@@ -245,10 +246,18 @@ final class Playback {
         mixedTrim = trim
         if looping { return reloadItem(at: time, play: isPlaying) }
         guard let item = player.currentItem else { return }
-        item.audioMix = mix(end: trimOut, switchAt: time + 0.03)
+        let liveSwitch = isPlaying ? (time + 0.03) : nil
+        item.audioMix = mix(end: trimOut, switchAt: liveSwitch)
+        mixHasLiveSwitch = liveSwitch != nil
         item.forwardPlaybackEndTime = CMTime(seconds: trimOut, preferredTimescale: 600)
         item.reversePlaybackEndTime = CMTime(seconds: trimIn, preferredTimescale: 600)
         if time < trimIn || time > trimOut { seek(trimIn) }
+    }
+
+    private func settleLiveMixIfNeeded() {
+        guard mixHasLiveSwitch, !looping, let item = player.currentItem else { return }
+        mixHasLiveSwitch = false
+        item.audioMix = mix(end: trimOut, switchAt: nil)
     }
 
     // MARK: Export
@@ -460,7 +469,11 @@ final class Playback {
 
     func toggle() {
         guard composition != nil else { return }
-        if isPlaying { return player.pause() }
+        if isPlaying {
+            player.pause()
+            settleLiveMixIfNeeded()
+            return
+        }
         if !looping, time >= trimOut - 0.02 { seek(trimIn) }
         player.play()
     }
@@ -492,6 +505,7 @@ final class Playback {
     func seek(_ seconds: Double) {
         let t = min(max(seconds, trimIn), max(trimIn, trimOut))
         time = t
+        settleLiveMixIfNeeded()
         player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 

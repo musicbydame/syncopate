@@ -62,4 +62,15 @@ struct BeatGridAnalyzerTests {
         #expect(dropCut.start < drop && dropCut.end > drop)
         #expect(dropCut.duration >= 12 && dropCut.duration <= 20)
     }
+
+    @Test func silentAudioReturnsNilAndFlatTrackHasNoFalseDrop() throws {
+        let silence = [Float](repeating: 0, count: 8000 * 15)
+        #expect(BeatGridAnalyzer.analyze(silence, sampleRate: 8000) == nil)
+
+        // Constant kick+hats with no drop should detect tempo cleanly without fabricating a drop.
+        let (flat, _) = synthTrack(bpm: 124, dropBeat: 0, seconds: 40)
+        let grid = try #require(BeatGridAnalyzer.analyze(flat, sampleRate: 8000))
+        #expect(abs(grid.bpm - 124) <= 1)
+        #expect(grid.drop == nil)
+    }
 }

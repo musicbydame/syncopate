@@ -70,11 +70,13 @@ enum BeatGridAnalyzer {
         }
         func period(_ bpm: Double) -> Double { 60 * fps / bpm }
 
+        guard minBPM <= maxBPM else { return nil }
         let scores = stride(from: minBPM, through: maxBPM, by: 0.5).map { ($0, comb(period($0), phaseStep: 1).score) }
-        var (bpm, top) = scores.max { $0.1 < $1.1 }!
+        guard var (bpm, top) = scores.max(by: { $0.1 < $1.1 }), top > 0.15 else { return nil }
         // Half-time scores the same on a pure on-beat pattern; prefer the double tempo when it is nearly as strong (e.g. 174 DnB).
         if let double = scores.first(where: { abs($0.0 - bpm * 2) < 0.26 }), double.1 >= 0.9 * top { (bpm, top) = double }
-        bpm = stride(from: bpm - 0.6, through: bpm + 0.6, by: 0.02).max { comb(period($0), phaseStep: 0.5).score < comb(period($1), phaseStep: 0.5).score }!
+        let fineScores = stride(from: bpm - 0.6, through: bpm + 0.6, by: 0.02).map { ($0, comb(period($0), phaseStep: 0.5).score) }
+        bpm = fineScores.max { $0.1 < $1.1 }?.0 ?? bpm
         let p = period(bpm)
         let phase = comb(p, phaseStep: 0.25).phase
 
@@ -85,7 +87,7 @@ enum BeatGridAnalyzer {
         var t = phase
         while t < Double(frames - 1) { beats.append(t / fps + latency); t += p }
 
-        // Drop: the beat where mean low-end energy over the next W beats most exceeds the previous W.
+        // Drop: the beat where mean low-end energy over the next W beats rises meaningfully above the previous W.
         let perBeat: [Float] = beats.indices.map { i in
             let a = Int(beats[i] * fps - latency * fps), b = i + 1 < beats.count ? Int(beats[i + 1] * fps - latency * fps) : frames
             return vDSP.mean(low[max(0, min(a, frames - 1))..<max(min(b, frames), max(0, min(a, frames - 1)) + 1)])
@@ -95,8 +97,13 @@ enum BeatGridAnalyzer {
         if w >= 2 {
             var bestScore: Float = 0
             for i in w...(perBeat.count - w) {
-                let score = vDSP.mean(perBeat[i..<(i + w)]) - vDSP.mean(perBeat[(i - w)..<i])
-                if score > bestScore { bestScore = score; drop = beats[i] }
+                let before = vDSP.mean(perBeat[(i - w)..<i])
+                let after = vDSP.mean(perBeat[i..<(i + w)])
+                let score = after - before
+                if score > bestScore && after > before * 1.35 + 1e-4 {
+                    bestScore = score
+                    drop = beats[i]
+                }
             }
         }
         return BeatGrid(bpm: (bpm * 10).rounded() / 10, beats: beats, drop: drop)

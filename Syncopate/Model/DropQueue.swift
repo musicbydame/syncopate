@@ -532,10 +532,12 @@ final class DropQueue {
     nonisolated static func probe(_ url: URL) async throws -> (duration: Double, size: CGSize, fps: Double, thumb: URL) {
         let asset = AVURLAsset(url: url)
         let (duration, tracks) = try await asset.load(.duration, .tracks)
-        guard let video = tracks.first(where: { $0.mediaType == .video }) else {
+        guard duration.seconds.isFinite, duration.seconds > 0,
+              let video = tracks.first(where: { $0.mediaType == .video }) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        let (natural, transform, fps) = try await video.load(.naturalSize, .preferredTransform, .nominalFrameRate)
+        let (natural, transform, rawFPS) = try await video.load(.naturalSize, .preferredTransform, .nominalFrameRate)
+        let fps = (rawFPS.isFinite && rawFPS > 0) ? Double(rawFPS) : 30.0
         let size = natural.applying(transform)
 
         let thumb = try ClipPipeline.cacheURL(for: url, "thumb.jpg")
@@ -546,8 +548,8 @@ final class DropQueue {
             let at = CMTime(seconds: min(1, duration.seconds / 2), preferredTimescale: 600)
             let (cg, _) = try await gen.image(at: at)
             let rep = NSBitmapImageRep(cgImage: cg)
-            try rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8])?.write(to: thumb)
+            try rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8])?.write(to: thumb, options: .atomic)
         }
-        return (duration.seconds, CGSize(width: abs(size.width), height: abs(size.height)), Double(fps), thumb)
+        return (duration.seconds, CGSize(width: abs(size.width), height: abs(size.height)), fps, thumb)
     }
 }
