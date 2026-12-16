@@ -620,7 +620,10 @@ private struct EditorTimeline: View {
                                             return true
                                         }
                                 }
-                                ForEach((0..<p.tracks).reversed(), id: \.self) { t in lane(t, width: width, zoom: zoom) }
+                                VStack(spacing: 0) {
+                                    ForEach((0..<p.tracks).reversed(), id: \.self) { t in lane(t, width: width, zoom: zoom) }
+                                }
+                                .simultaneousGesture(marqueeGesture(zoom: zoom, fxTotalH: fxTotalH))
                             }
                             .overlay(alignment: .topLeading) {
                                 // Subtle vertical time grid lines under the clips.
@@ -628,14 +631,6 @@ private struct EditorTimeline: View {
                                     .frame(width: width, height: totalH - rulerH)
                                     .offset(y: rulerH)
                                     .allowsHitTesting(false)
-                            }
-                            .overlay(alignment: .topLeading) {
-                                // Marquee drag layer across the video/audio tracks (clips sit above and capture their own drags).
-                                Color.clear
-                                    .frame(width: width, height: laneH * CGFloat(p.tracks))
-                                    .contentShape(Rectangle())
-                                    .offset(y: rulerH + capH + fxTotalH)
-                                    .gesture(marqueeGesture(zoom: zoom, fxTotalH: fxTotalH))
                             }
 
                             ForEach(p.captions) { line in
@@ -811,7 +806,8 @@ private struct EditorTimeline: View {
             .overlay(alignment: .top) { Rectangle().fill(t == editor.project.tracks - 1 ? Theme.line2 : Theme.line).frame(height: 1) }
             .contentShape(Rectangle())
             .onTapGesture(coordinateSpace: .local) { loc in
-                editor.selection = []
+                AppRouter.clearTextFocus()
+                editor.clearSelection()
                 editor.seek(Double(loc.x / zoom))
             }
             .dropDestination(for: URL.self) { urls, loc in
@@ -1139,7 +1135,7 @@ private struct ClipBlock: View {
     }
 
     private func drag(_ part: Part) -> some Gesture {
-        DragGesture(minimumDistance: 2)
+        DragGesture(minimumDistance: 2, coordinateSpace: .named("editorTimeline"))
             .onChanged { v in
                 if !editor.selection.contains(clip.id) { editor.select(clip.id) }
                 // Multi-clip group drag on body: move all selected clips together.
@@ -1159,14 +1155,26 @@ private struct ClipBlock: View {
                     g.start = max(0, best ?? raw)
                     g.track = min(max(0, clip.track - Int((v.translation.height / laneH).rounded())), editor.project.tracks - 1)
                 case .left:
-                    var start = snap(clip.start + dt, points) ?? clip.start + dt
-                    start = min(max(start, clip.start - clip.sourceIn, 0), clip.end - 0.1)
-                    g.start = start
-                    g.sourceIn = clip.sourceIn + (start - clip.start)
-                    g.length = clip.end - start
+                    if clip.freeze {
+                        let start = min(max(snap(clip.start + dt, points) ?? clip.start + dt, 0), clip.end - 0.1)
+                        g.start = start
+                        g.length = clip.end - start
+                    } else {
+                        let spd = max(0.1, clip.speed)
+                        var start = snap(clip.start + dt, points) ?? clip.start + dt
+                        start = min(max(start, clip.start - clip.sourceIn / spd, 0), clip.end - 0.1)
+                        g.start = start
+                        g.sourceIn = clip.sourceIn + (start - clip.start) * spd
+                        g.length = clip.end - start
+                    }
                 case .right:
                     let end = snap(clip.end + dt, points) ?? clip.end + dt
-                    g.length = min(max(end - clip.start, 0.1), clip.sourceDuration - clip.sourceIn)
+                    if clip.freeze {
+                        g.length = max(end - clip.start, 0.1)
+                    } else {
+                        let spd = max(0.1, clip.speed)
+                        g.length = min(max(end - clip.start, 0.1), max(0.1, (clip.sourceDuration - clip.sourceIn) / spd))
+                    }
                 }
                 ghost = g
             }

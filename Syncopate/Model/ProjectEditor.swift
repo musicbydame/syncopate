@@ -332,8 +332,15 @@ final class ProjectEditor {
         let ids = selection
         change { p in
             for i in p.clips.indices where ids.contains(p.clips[i].id) {
+                let c = p.clips[i]
+                let sourceSpan = c.freeze ? min(c.length, max(0.1, c.sourceDuration - c.sourceIn)) : c.sourceSpan
+                let nextStart = p.clips
+                    .filter { $0.id != c.id && $0.track == c.track && $0.start >= c.start }
+                    .map(\.start).min() ?? .infinity
                 p.clips[i].volume = 1
                 p.clips[i].speed = 1
+                p.clips[i].freeze = false
+                p.clips[i].length = min(max(0.1, min(sourceSpan, c.sourceDuration - c.sourceIn)), max(0.1, nextStart - c.start))
                 p.clips[i].fadeIn = 0
                 p.clips[i].fadeOut = 0
                 p.clips[i].enabled = true
@@ -552,11 +559,18 @@ final class ProjectEditor {
         let ids = selection
         change { p in
             let moving = p.clips.filter { ids.contains($0.id) }
+            guard !moving.isEmpty else { return }
             let stay = p.clips.filter { !ids.contains($0.id) }
+            // Clamp deltas uniformly across the group so relative spacing and track offsets stay intact.
+            let minStart = moving.map(\.start).min() ?? 0
+            let minTrack = moving.map(\.track).min() ?? 0
+            let maxTrack = moving.map(\.track).max() ?? 0
+            let safeDT = max(dt, -minStart)
+            let safeTrack = min(max(trackDelta, -minTrack), (p.tracks - 1) - maxTrack)
             var moved: [TrackClip] = []
             for var c in moving {
-                c.start = max(0, c.start + dt)
-                c.track = min(max(0, c.track + trackDelta), p.tracks - 1)
+                c.start = max(0, c.start + safeDT)
+                c.track = c.track + safeTrack
                 moved.append(c)
             }
             // Verify no overlap with stationary clips or among moved clips.

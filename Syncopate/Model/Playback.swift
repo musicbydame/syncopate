@@ -100,10 +100,28 @@ final class Playback {
         guard loadID == request else { return }
         let state = fxState
         nonisolated(unsafe) let built = comp.0  // never mutated after build, as in export()
+        // Center-crop preview to 9:16 before running FX so preview matches export's 9:16 FX framing.
+        let previewSize: CGSize = {
+            if let s = clip.size, s.width > 0, s.height > 0 {
+                let targetW = min(1080.0, floor(min(s.width, s.height * 9.0 / 16.0) / 2) * 2)
+                let w = max(360.0, targetW)
+                let h = floor((w * 16.0 / 9.0) / 2) * 2
+                return CGSize(width: w, height: h)
+            }
+            return CGSize(width: 1080, height: 1920)
+        }()
         let video = try? await AVMutableVideoComposition.videoComposition(with: built) { request in
+            let e = request.sourceImage.extent
+            let scale = max(previewSize.width / max(e.width, 1), previewSize.height / max(e.height, 1))
+            let cropped = request.sourceImage
+                .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                .transformed(by: CGAffineTransform(translationX: (previewSize.width - e.width * scale) / 2,
+                                                   y: (previewSize.height - e.height * scale) / 2))
+                .cropped(to: CGRect(origin: .zero, size: previewSize))
             let (fx, clips, timing) = state.get()
-            request.finish(with: FX.render(request.sourceImage, t: request.compositionTime.seconds, clips: clips, legacyFX: fx, timing: timing), context: nil)
+            request.finish(with: FX.render(cropped, t: request.compositionTime.seconds, clips: clips, legacyFX: fx, timing: timing), context: nil)
         }
+        video?.renderSize = previewSize
         guard loadID == request else { return }
         (composition, tracks) = comp
         fxVideo = video
@@ -383,8 +401,11 @@ final class Playback {
     }
 
     nonisolated static func fxTiming(_ clip: Clip) -> FX.Timing {
-        FX.Timing(beats: clip.analysis?.grid?.beats ?? [], drop: clip.analysis?.grid?.drop,
-                  fromDrop: clip.edit.fxFromDrop, intensity: clip.edit.fxIntensity, speed: clip.edit.fxSpeed)
+        let shift = clip.edit.nudge
+        let beats = (clip.analysis?.grid?.beats ?? []).map { $0 - shift }
+        let drop = clip.analysis?.grid?.drop.map { $0 - shift }
+        return FX.Timing(beats: beats, drop: drop,
+                         fromDrop: clip.edit.fxFromDrop, intensity: clip.edit.fxIntensity, speed: clip.edit.fxSpeed)
     }
 
     /// Pushes the clip's FX to the preview compositor; a paused frame is re-rendered by seeking in place.

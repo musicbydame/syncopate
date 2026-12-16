@@ -431,6 +431,9 @@ final class DropQueue {
         a.offset = 0
         a.coarseOffset = 0
         a.confidence = 0
+        a.grid = nil
+        a.peaks = []
+        a.peaksRate = nil
         a.transientCamera = []
         a.transientMaster = []
         a.lufs = nil
