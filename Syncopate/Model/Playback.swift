@@ -278,7 +278,10 @@ final class Playback {
                 .cropped(to: CGRect(origin: .zero, size: size))
             let t = request.compositionTime.seconds  // composition time == clip time
             let fill = FX.render(cropped, t: t, clips: edit.fxClips, legacyFX: edit.fx, timing: timing)
-            guard !edit.captions.isEmpty else { return request.finish(with: fill, context: nil) }
+            guard !edit.captions.isEmpty,
+                  Captions.active(in: edit.captions, style: edit.captionStyle, at: t) != nil else {
+                return request.finish(with: fill, context: nil)
+            }
             nonisolated(unsafe) let request = request
             // CaptionOverlay is a pure function of time, so rendering it per frame matches the preview exactly.
             Task { @MainActor in

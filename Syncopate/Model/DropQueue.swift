@@ -416,7 +416,7 @@ final class DropQueue {
                 }
                 guard !Task.isCancelled, let current = clips.first(where: { $0.id == id }) else { return }
                 let aligned = linkedLyrics.flatMap { Lyrics.align(words, to: $0) }
-                let lines = aligned ?? Captions.group(words)
+                let lines = Captions.normalized(aligned ?? Captions.group(words))
                 guard !lines.isEmpty else { throw Transcriber.Failure.noSpeech }
                 guard source == Transcriber.source(for: current),
                       Captions.canReplace(current.edit.captions, snapshot: clip.edit.captions, with: lines)

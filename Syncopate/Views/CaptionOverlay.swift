@@ -14,25 +14,16 @@ struct CaptionOverlay: View {
     var body: some View {
         GeometryReader { g in
             let s = g.size.width / 1080 * size
-            if let (line, exit) = active() {
+            if let (line, exit) = Captions.active(in: lines, style: style, at: time) {
                 CaptionLineView(line: line, style: style, t: time, s: s)
                     .frame(width: g.size.width * 0.84, alignment: style == .stack ? .leading : .center)
-                    .opacity(exit)
                     .compositingGroup()
                     .shadow(color: .black.opacity(0.35), radius: 14 * s, y: 2 * s)
+                    .opacity(exit)
                     .position(x: g.size.width / 2, y: g.size.width / 1080 * position.y)
             }
         }
         .allowsHitTesting(false)
-    }
-
-    /// The line on screen and its exit opacity. A line holds 0.6 s past its last word unless the next one starts.
-    private func active() -> (CaptionLine, Double)? {
-        guard let i = lines.lastIndex(where: { !$0.words.isEmpty && $0.start <= time }) else { return nil }
-        let next = i + 1 < lines.count ? lines[i + 1].start : .infinity
-        let until = min(next, lines[i].end + 0.6)
-        guard time < until else { return nil }
-        return (lines[i], until == next ? 1 : min(1, (until - time) / 0.12))
     }
 }
 
@@ -78,7 +69,7 @@ private struct CaptionLineView: View {
 
     private func row<C: View>(spacing: CGFloat = 0.26, size px: CGFloat, @ViewBuilder _ item: @escaping (Int) -> C) -> some View {
         HStack(spacing: spacing * px * s) { ForEach(words.indices, id: \.self, content: item) }
-            .lineLimit(1).fixedSize()
+            .lineLimit(1).minimumScaleFactor(0.45)
     }
 
     // Each word rises out of its own mask, 520 ms, the moment it is sung.
@@ -88,6 +79,7 @@ private struct CaptionLineView: View {
             Text(words[i].text).font(house(92)).tracking(0.01 * 92 * s)
                 .foregroundStyle(.white)
                 .offset(y: (1 - e) * 112 * s)
+                .opacity(t >= words[i].w.start ? 1 : 0)
                 .padding(.vertical, 10 * s)
                 .clipped()
         }
@@ -111,7 +103,7 @@ private struct CaptionLineView: View {
         return Text(w.text).font(heavy(150)).foregroundStyle(.white)
             .lineLimit(1).minimumScaleFactor(0.5)
             .scaleEffect(1.08 - 0.08 * e)
-            .opacity(clamp((t - w.w.start) / 0.06))
+            .opacity(clamp(0.15 + (t - w.w.start) / 0.05))
     }
 
     // A feathered edge wipes the line left to right, travelling through each word as it is sung.
@@ -124,7 +116,7 @@ private struct CaptionLineView: View {
         }
         let frac = done / total
         return Text(words.map(\.text).joined(separator: " ")).font(heavy(96)).tracking(0.01 * 96 * s)
-            .foregroundStyle(.white).lineLimit(1).fixedSize()
+            .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.45)
             .mask {
                 // The soft edge runs 14% past the end so the last letters land fully opaque.
                 let f = 0.14, edge = frac * (1 + f)
@@ -208,7 +200,7 @@ private struct CaptionLineView: View {
             Text(out).font(.system(size: 72 * s, weight: .semibold, design: .monospaced)).foregroundStyle(.white)
             Rectangle().fill(.white).frame(width: 0.55 * 72 * s, height: 0.8 * 72 * s).opacity(typing ? 1 : 0)
         }
-        .lineLimit(1).fixedSize()
+        .lineLimit(1).minimumScaleFactor(0.45)
     }
 
     // The one sentence-case style: house face, line fades up 10 px over 450 ms, punctuation kept.

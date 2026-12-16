@@ -163,3 +163,28 @@ private func w(_ t: String, _ s: Double, _ e: Double) -> CaptionWord { CaptionWo
         w("early", 1, 1.4), w("overlap", 1.9, 2.1), w("late", 4, 5)
     ])
 }
+
+@Test func activeCaptionClearsCleanlyAfterPunchCutAndMultiWordLines() {
+    let lines = [
+        CaptionLine(words: [w("FOLLOW", 1.0, 1.3), w("ME", 1.3, 1.5)]),
+        CaptionLine(words: [w("DON'T", 4.0, 4.3), w("YOU", 4.3, 4.5)]),
+    ]
+    // Punch stays continuous across back-to-back words, fades out over 60 ms after "ME", then disappears completely.
+    #expect(Captions.active(in: lines, style: .punch, at: 0.99) == nil)
+    #expect(Captions.active(in: lines, style: .punch, at: 1.29)?.exit == 1)
+    #expect(Captions.active(in: lines, style: .punch, at: 1.45)?.exit == 1)
+    let fading = Captions.active(in: lines, style: .punch, at: 1.53)
+    #expect(fading != nil && fading!.exit > 0 && fading!.exit < 1)
+    #expect(Captions.active(in: lines, style: .punch, at: 1.56) == nil)
+    #expect(Captions.active(in: lines, style: .punch, at: 3.0) == nil)
+
+    // Cut disappears immediately at word.end with no fade or linger.
+    #expect(Captions.active(in: lines, style: .cut, at: 1.49)?.exit == 1)
+    #expect(Captions.active(in: lines, style: .cut, at: 1.50) == nil)
+
+    // Multi-word styles hold 0.6 s then return nil so export skips empty frames.
+    #expect(Captions.active(in: lines, style: .rise, at: 1.95)?.exit == 1)
+    let multiFade = Captions.active(in: lines, style: .rise, at: 2.04)
+    #expect(multiFade != nil && multiFade!.exit > 0 && multiFade!.exit < 1)
+    #expect(Captions.active(in: lines, style: .rise, at: 2.10) == nil)
+}

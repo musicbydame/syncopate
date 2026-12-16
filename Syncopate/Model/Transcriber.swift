@@ -178,8 +178,8 @@ enum Transcriber {
                     guard rawStart.isFinite, rawEnd.isFinite, rawStart < duration else { continue }
                     let text = String(r.text[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
                     guard text.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
-                    let start = max(0, rawStart)
-                    let end = max(start + 0.05, min(rawEnd, duration))
+                    let start = max(0, max(rawStart, words.last?.start ?? 0))
+                    let end = max(start + 0.05, min(rawEnd, duration, start + 1.2))
                     // A single run can span multiple space-separated words; split so per-word styles and Lyrics.align stay accurate.
                     let parts = text.split(whereSeparator: \.isWhitespace).map(String.init)
                     if parts.count > 1 {

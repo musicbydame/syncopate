@@ -170,6 +170,36 @@ enum Captions {
         CaptionLine(words: spread(text.split(whereSeparator: \.isWhitespace).map(String.init), from: t, to: t + duration))
     }
 
+    /// The line on screen at `time` and its exit opacity (0…1), or nil when no caption should be drawn.
+    /// Single-word styles (`.punch`, `.cut`) end right with their word instead of lingering 0.6 s.
+    static func active(in lines: [CaptionLine], style: CaptionStyle, at time: Double) -> (line: CaptionLine, exit: Double)? {
+        guard let i = lines.lastIndex(where: { !$0.words.isEmpty && $0.start <= time }) else { return nil }
+        let line = lines[i]
+        let nextLine = i + 1 < lines.count ? lines[i + 1].start : .infinity
+        if style.singleWord {
+            guard let wi = line.words.lastIndex(where: { $0.start <= time }) else { return nil }
+            let word = line.words[wi]
+            let nextWord = wi + 1 < line.words.count ? line.words[wi + 1].start : nextLine
+            if style == .cut {
+                let until = min(nextWord, word.end)
+                guard time < until else { return nil }
+                return (line, 1)
+            }
+            // `.punch`: bridge tight back-to-back words cleanly; fade out in 60 ms once the word/line ends.
+            if nextWord <= word.end + 0.08 {
+                guard time < nextWord else { return nil }
+                return (line, 1)
+            }
+            let fade = 0.06
+            let until = min(nextWord, word.end + fade)
+            guard time < until else { return nil }
+            return (line, min(1, (until - time) / fade))
+        }
+        let until = min(nextLine, line.end + 0.6)
+        guard time < until else { return nil }
+        return (line, until == nextLine ? 1 : min(1, (until - time) / 0.12))
+    }
+
     /// Keeps lines in time order and stops a line from running into the next one.
     static func normalized(_ lines: [CaptionLine]) -> [CaptionLine] {
         var out = lines.filter { !$0.words.isEmpty }.sorted { $0.start < $1.start }

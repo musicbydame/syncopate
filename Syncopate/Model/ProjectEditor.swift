@@ -552,7 +552,7 @@ final class ProjectEditor {
                     Task { @MainActor in if self?.captionToken == token, self?.captionJob != nil { self?.captionStatus = (l, p) } }
                 }
                 guard !Task.isCancelled else { return }
-                let lines = Captions.group(Captions.bounded(words, to: audio.clips.map { $0.start..<$0.end }))
+                let lines = Captions.normalized(Captions.group(Captions.bounded(words, to: audio.clips.map { $0.start..<$0.end })))
                 guard !lines.isEmpty else { throw Transcriber.Failure.noSpeech }
                 guard project.captionAudio(input).clips == audio.clips,
                       Captions.canReplace(project.captions, snapshot: audio.captions, with: lines)
@@ -934,6 +934,7 @@ final class ProjectEditor {
     // MARK: Export
 
     static func captionFrame(_ project: Project, size: CGSize, time: Double) -> CGImage? {
+        guard Captions.active(in: project.captions, style: project.captionStyle, at: time) != nil else { return nil }
         let r = ImageRenderer(content: EditorCaptionLayer(project: project, time: time).frame(width: size.width, height: size.height))
         r.scale = 1
         return r.cgImage
