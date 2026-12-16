@@ -39,6 +39,11 @@ enum Prefs {
     /// [master path (or clip path): lyrics text], so every clip of a song shares its linked lyrics.
     static let lyrics = "lyrics"
 
+    // Hook Coach (local CLI or BYO API key in Keychain)
+    static let hookCoachEngine = "hookCoachEngine"
+    static let hookCoachModel = "hookCoachModel"
+    static let hookCoachVoice = "hookCoachVoice"
+
     // Appearance
     static let colorScheme = "colorScheme"
     static let safeZones = "safeZones"
@@ -51,4 +56,5 @@ enum Prefs {
     /// NCC of phone-mic scratch vs master; unrelated audio scores < 0.05. Calibrate on real club/studio clips.
     static let defaultSyncConfidence = 0.2
     static let defaultDictionary = "Ableton, CDJ, Serum, 808"
+    static let defaultVoiceRules = "Direct, conversational producer voice. Under 7 words per hook, zero hype clichés, no hashtag spam."
 }

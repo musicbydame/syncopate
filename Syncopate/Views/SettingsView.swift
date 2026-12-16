@@ -5,7 +5,7 @@ import SwiftUI
 /// ⌘, — tabs, all persisted to UserDefaults via `@AppStorage`.
 struct SettingsView: View {
     enum Tab: String, CaseIterable {
-        case folders = "Folders & Ingest", autoEditor = "Auto Editor", audio = "Audio & Sync", captions = "Captions", appearance = "Appearance"
+        case folders = "Folders & Ingest", autoEditor = "Auto Editor", audio = "Audio & Sync", captions = "Captions", hookCoach = "Hook Coach", appearance = "Appearance"
     }
 
     @State private var tab: Tab = .folders
@@ -27,6 +27,13 @@ struct SettingsView: View {
     @AppStorage(Prefs.whisperModel) private var whisperModel = Transcriber.models[0].id
     @AppStorage(Prefs.captionPreset) private var captionPreset = CaptionStyle.rise.rawValue
     @AppStorage(Prefs.dictionary) private var dictionary = Prefs.defaultDictionary
+    // Hook Coach
+    @AppStorage(Prefs.hookCoachEngine) private var coachEngine = HookCoach.Engine.localCLI.rawValue
+    @AppStorage(Prefs.hookCoachModel) private var coachModel = ""
+    @AppStorage(Prefs.hookCoachVoice) private var coachVoice = Prefs.defaultVoiceRules
+    @State private var anthropicKey = ""
+    @State private var openaiKey = ""
+    @State private var keySavedMessage: String?
     // Appearance
     @AppStorage(Prefs.colorScheme) private var colorScheme = "dark"
     @AppStorage(Prefs.safeZones) private var safeZones = "ig"
@@ -66,6 +73,7 @@ struct SettingsView: View {
                     case .folders: folders
                     case .audio: audio
                     case .captions: captions
+                    case .hookCoach: hookCoach
                     case .appearance: appearance
                     }
                 }
@@ -87,6 +95,7 @@ struct SettingsView: View {
         case .autoEditor: "scissors"
         case .audio: "waveform"
         case .captions: "captions.bubble"
+        case .hookCoach: "sparkles"
         case .appearance: "circle.lefthalf.filled"
         }
     }
@@ -149,6 +158,54 @@ struct SettingsView: View {
             }
         }
         GlassField(label: "Producer dictionary (comma-separated)", text: $dictionary)
+    }
+
+    @ViewBuilder private var hookCoach: some View {
+        let engine = HookCoach.Engine(rawValue: coachEngine) ?? .localCLI
+        labeled("Engine") {
+            EditorSegments(options: HookCoach.Engine.allCases.map { ($0.rawValue, $0.title) }, selection: $coachEngine)
+        }
+        if engine == .localCLI {
+            let detected = HookCoach.detectLocalCLIs()
+            Text(detected.isEmpty
+                 ? "No local CLI detected. Install claude, codex, gemini, or ollama — or switch to Anthropic/OpenAI API."
+                 : "Detected local CLI: \(detected.map(\.name).joined(separator: ", ")) (uses \(detected[0].name) first).")
+                .font(Theme.Fonts.body(12.5))
+                .foregroundStyle(detected.isEmpty ? Theme.amber : Theme.mint)
+            GlassField(label: "Optional Ollama model (blank = llama3.2)", text: $coachModel)
+        } else {
+            let account = engine == .anthropic ? "anthropic" : "openai"
+            let hasSaved = HookCoach.Keychain.load(account: account) != nil
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(engine.title) Key (stored locally in macOS Keychain)")
+                    .font(Theme.Fonts.body(12.5)).foregroundStyle(Theme.slate)
+                HStack(spacing: 8) {
+                    SecureField(hasSaved ? "Saved in Keychain (paste to replace)" : "Paste API key…",
+                                text: engine == .anthropic ? $anthropicKey : $openaiKey)
+                        .editorInput()
+                        .font(Theme.Fonts.mono(12))
+                    EditorButton(title: "Save Key") {
+                        let raw = engine == .anthropic ? anthropicKey : openaiKey
+                        HookCoach.Keychain.save(key: raw, account: account)
+                        if engine == .anthropic { anthropicKey = "" } else { openaiKey = "" }
+                        keySavedMessage = "Saved in Keychain"
+                    }
+                    if hasSaved {
+                        EditorButton(title: "Remove") {
+                            HookCoach.Keychain.delete(account: account)
+                            keySavedMessage = "Removed from Keychain"
+                        }
+                    }
+                }
+                if let msg = keySavedMessage {
+                    Text(msg).font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.mint)
+                }
+            }
+            GlassField(label: "Optional model override (blank = default)", text: $coachModel)
+        }
+        GlassField(label: "Voice & hook rules", text: $coachVoice)
+        Text("Local-first: runs directly via your local CLI or your own API key. Syncopate has no backend or subscription.")
+            .font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
     }
 
     @ViewBuilder private var appearance: some View {

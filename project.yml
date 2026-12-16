@@ -73,6 +73,7 @@ targets:
       - Syncopate/Model/SmartReframe.swift
       - Syncopate/Model/MulticamSync.swift
       - Syncopate/Model/AudioReelGenerator.swift
+      - Syncopate/Model/HookCoach.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.syncopate.app.tests

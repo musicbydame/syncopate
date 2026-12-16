@@ -182,7 +182,15 @@ struct InspectorView: View {
 private struct HookInspectorView: View {
     @Environment(DropQueue.self) private var queue
     @Environment(Playback.self) private var playback
+    @AppStorage(Prefs.hookCoachEngine) private var coachEngineRaw = HookCoach.Engine.localCLI.rawValue
+    @AppStorage(Prefs.hookCoachModel) private var coachModel = ""
+    @AppStorage(Prefs.hookCoachVoice) private var coachVoice = Prefs.defaultVoiceRules
     var clip: Clip
+
+    @State private var generating = false
+    @State private var coachResult: HookCoachResult?
+    @State private var coachError: String?
+    @State private var copiedCaption = false
 
     private let labels = ["Hook A", "Hook B", "Hook C"]
 
@@ -219,9 +227,44 @@ private struct HookInspectorView: View {
             Divider().overlay(Theme.line)
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Trial Reel A/B Variants").font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+                HStack {
+                    Text("Trial Reel A/B Variants").font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+                    Spacer()
+                    EditorButton(title: generating ? "Writing…" : "Coach Hooks", systemImage: "sparkles",
+                                 disabled: generating) {
+                        runCoach()
+                    }
+                }
                 Text("Add 2–3 opening hooks to export A/B/C Trial Reel files in one click from Export (⌘E).")
                     .font(Theme.Fonts.body(12)).foregroundStyle(Theme.muted)
+                if let coachError {
+                    Text(coachError).font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.red)
+                }
+                if let res = coachResult, !res.caption.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Suggested Caption").font(Theme.Fonts.medium(12)).foregroundStyle(Theme.slate)
+                            Spacer()
+                            EditorButton(title: copiedCaption ? "Copied" : "Copy", systemImage: "doc.on.doc") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(res.caption, forType: .string)
+                                copiedCaption = true
+                                Task {
+                                    try? await Task.sleep(for: .seconds(2))
+                                    copiedCaption = false
+                                }
+                            }
+                        }
+                        Text(res.caption)
+                            .font(Theme.Fonts.body(12))
+                            .foregroundStyle(Theme.silver)
+                            .textSelection(.enabled)
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface2))
+                            .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.line))
+                    }
+                }
                 ForEach(0..<3, id: \.self) { i in
                     HStack(spacing: 8) {
                         TextField(labels[i], text: variantBinding(i))
@@ -323,6 +366,42 @@ private struct HookInspectorView: View {
                             .frame(width: 34, alignment: .trailing)
                     }
                 }
+            }
+        }
+    }
+
+    private func runCoach() {
+        generating = true
+        coachError = nil
+        let trimmedDur = max(0, clip.trimOut - clip.edit.trimIn)
+        let dropRel = clip.analysis?.grid?.drop.map { max(0, $0 - clip.edit.nudge - clip.edit.trimIn) }
+        let transcript = clip.edit.captions.map(\.text).joined(separator: " ")
+        let ctx = HookCoach.Context(
+            clipName: clip.name,
+            duration: trimmedDur > 0 ? trimmedDur : (clip.duration ?? 0),
+            bpm: clip.analysis?.grid?.bpm,
+            dropTime: dropRel,
+            transcript: transcript,
+            trackTitle: clip.edit.trackID.title,
+            artist: clip.edit.trackID.artist,
+            voiceRules: coachVoice
+        )
+        let engine = HookCoach.Engine(rawValue: coachEngineRaw) ?? .localCLI
+        let model = coachModel
+        let clipID = clip.id
+        Task {
+            do {
+                let res = try await HookCoach.generate(context: ctx, engine: engine, preferredModel: model)
+                coachResult = res
+                queue.updateEdit(clipID) { e in
+                    e.hookVariants = res.hooks
+                    if let first = res.hooks.first { e.hookTitle = first }
+                }
+                playback.seek(playback.trimIn)
+                generating = false
+            } catch {
+                coachError = error.localizedDescription
+                generating = false
             }
         }
     }
