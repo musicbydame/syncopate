@@ -340,12 +340,19 @@ struct AgentCLIControls: View {
 
     private func send(_ url: URL, config: String? = nil) {
         var directory: ObjCBool = false
-        let resolved = URL(fileURLWithPath: workspace).resolvingSymlinksInPath().standardizedFileURL.path
+        let trimmed = workspace.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            error = ErrorFix("Choose a dedicated Cine3 workspace folder.", fix: "Choose folder…") {
+                if let p = NSOpenPanel.folder(at: Prefs.home) { workspace = p; error = nil }
+            }
+            return
+        }
+        let resolved = URL(fileURLWithPath: trimmed).resolvingSymlinksInPath().standardizedFileURL.path
         let homeResolved = URL(fileURLWithPath: Prefs.home).resolvingSymlinksInPath().standardizedFileURL.path
         guard resolved != "/", resolved != homeResolved,
               FileManager.default.fileExists(atPath: resolved, isDirectory: &directory), directory.boolValue else {
             error = ErrorFix("Choose a dedicated Cine3 workspace folder (not / or Home).", fix: "Choose folder…") {
-                if let p = NSOpenPanel.folder(at: workspace.isEmpty ? Prefs.home : workspace) { workspace = p; error = nil }
+                if let p = NSOpenPanel.folder(at: trimmed) { workspace = p; error = nil }
             }
             return
         }
@@ -360,7 +367,7 @@ final class AgentSession {
     var roughCutURL: String { "syncopate://auto-editor/rough-cut?token=\(urlToken)" }
 
     private var process: Process?
-    private var activePipe: Pipe?
+    private var stoppedByUser = false
     @ObservationIgnored private var terminateObserver: Any?
     var running: Bool { process != nil }
     private(set) var output = ""
@@ -374,9 +381,8 @@ final class AgentSession {
     }
 
     func stop() {
+        stoppedByUser = true
         if let process, process.isRunning { process.terminate() }
-        try? activePipe?.fileHandleForReading.close()
-        activePipe = nil
     }
 
     func start(_ url: URL, prompt: String, workspace: String, config: String?) {
@@ -405,7 +411,7 @@ final class AgentSession {
         do {
             try task.run()
             process = task
-            activePipe = pipe
+            stoppedByUser = false
             output = "Running " + url.lastPathComponent + "…"
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 var tail = Data()
@@ -424,12 +430,13 @@ final class AgentSession {
                 let text = String(decoding: tail, as: UTF8.self)
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    if let readError, status != 0 {
+                    if self.stoppedByUser {
+                        self.output = text.isEmpty ? "Stopped." : text + "\nStopped."
+                    } else if let readError, status != 0 {
                         self.output = readError.localizedDescription
                     } else {
                         self.output = (status == 0 ? "" : "Exit \(status)\n") + (text.isEmpty ? "Finished." : text)
                     }
-                    self.activePipe = nil
                     self.process = nil
                 }
             }

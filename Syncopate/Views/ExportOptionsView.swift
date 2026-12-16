@@ -20,6 +20,7 @@ struct ExportButton: View {
     @State private var settings = ExportSettings.saved
     @State private var exportAB = false
     @State private var lastExported: [URL] = []
+    @State private var lastWasBatch = false
     @State private var error: String?
 
     private var activeVariants: [String] {
@@ -43,7 +44,7 @@ struct ExportButton: View {
                 .help("Export (⌘E)")
                 .popover(isPresented: $open, arrowEdge: .bottom) { options }
                 .alert("Export failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-                    Button("Retry") { export() }
+                    Button("Retry") { if lastWasBatch { exportBatch() } else { export() } }
                     Button("OK", role: .cancel) {}
                 } message: { Text(error ?? "") }
         }
@@ -125,6 +126,7 @@ struct ExportButton: View {
 
     private func export() {
         open = false
+        lastWasBatch = false
         ExportSettings.saved = settings
         let settings = settings
         let variants = (exportAB && activeVariants.count >= 2) ? activeVariants : []
@@ -146,6 +148,7 @@ struct ExportButton: View {
     private func exportBatch() {
         guard let runBatch else { return }
         open = false
+        lastWasBatch = true
         ExportSettings.saved = settings
         let settings = settings
         Task {

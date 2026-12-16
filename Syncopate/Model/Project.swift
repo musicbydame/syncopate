@@ -143,10 +143,11 @@ struct Project: Codable, Hashable, Sendable {
         let safeAspect = (aspect.isFinite && aspect > 0) ? aspect : (9.0 / 16.0)
 
         var added: Set<TrackClip.ID> = []
+        let hasMaster = clip.analysis?.masterPath != nil && (masterDuration ?? 0).isFinite && (masterDuration ?? 0) > 0
         let video = TrackClip(
             path: clip.url.path, track: 0, start: t0, sourceIn: trimIn, length: length,
             sourceDuration: duration, hasVideo: true, aspect: safeAspect,
-            volume: clip.isLinked ? clip.edit.blend : 1.0, fill: true
+            volume: hasMaster ? clip.edit.blend : 1.0, fill: true
         )
         insert(video)
         added.insert(video.id)

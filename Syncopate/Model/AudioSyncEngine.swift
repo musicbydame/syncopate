@@ -76,7 +76,7 @@ enum AudioSyncEngine {
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw SyncError.noAudio }
         let descs = try await track.load(.formatDescriptions)
         let srcChannels = descs.first.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mChannelsPerFrame }.map(Int.init) ?? 2
-        let chCount = srcChannels >= 2 ? 2 : 1
+        let chCount = srcChannels == 1 ? 1 : 2
         let reader = try AVAssetReader(asset: asset)
         let seekStart = uncompressedPCM.contains(url.pathExtension.lowercased()) && start > 0.1 ? max(0, start - 0.05) : 0
         if let end {
@@ -157,16 +157,19 @@ enum AudioSyncEngine {
         }
         let chunkLen = max(s.count * 2, 1 << 19)
         let step = max(1, chunkLen - s.count)
-        var bestScore = -Float.infinity
+        var bestNCC = -Double.infinity
+        var bestNormPeak = -Float.infinity
         var bestLag = 0
         var offset = 0
         while offset < m.count {
             let end = min(m.count, offset + chunkLen)
             let slice = Array(m[offset..<end])
-            let (lag, score) = coarseLagSingle(master: slice, scratch: s, beta: beta)
+            let (lag, normPeak) = coarseLagSingle(master: slice, scratch: s, beta: beta)
             let globalLag = offset + lag
-            if score > bestScore {
-                bestScore = score
+            let score = ncc(master: m, scratch: s, lag: globalLag)
+            if score > bestNCC || (score == bestNCC && normPeak > bestNormPeak) {
+                bestNCC = score
+                bestNormPeak = normPeak
                 bestLag = globalLag
             }
             if end == m.count { break }
@@ -201,7 +204,8 @@ enum AudioSyncEngine {
             let v = r[lag >= 0 ? lag : n + lag]
             if v > best { best = v; bestLag = lag }
         }
-        return (bestLag, best)
+        // Normalize inverse-DFT amplitude by FFT size `n` so chunks with smaller tail FFTs compare fairly.
+        return (bestLag, best / Float(n))
     }
 
     /// Normalized cross-correlation of the overlapping region at `lag`.

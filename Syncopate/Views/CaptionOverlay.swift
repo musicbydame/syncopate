@@ -20,7 +20,7 @@ struct CaptionOverlay: View {
                     .compositingGroup()
                     .shadow(color: .black.opacity(0.35), radius: 14 * s, y: 2 * s)
                     .opacity(exit)
-                    .position(x: g.size.width / 2, y: g.size.width / 1080 * position.y)
+                    .position(x: g.size.width / 2, y: g.size.height / 1920 * position.y)
             }
         }
         .allowsHitTesting(false)
@@ -36,9 +36,8 @@ struct HookBannerOverlay: View {
     static func opacity(trimIn: Double, at time: Double) -> Double {
         let elapsed = time - trimIn
         guard elapsed >= -0.02, elapsed <= 3.2 else { return 0 }
-        let fadeIn = clamp(elapsed / 0.16)
-        let fadeOut = elapsed > 2.95 ? clamp((3.2 - elapsed) / 0.25) : 1.0
-        return easeOut(fadeIn) * fadeOut
+        // Immediately visible at frame 0 (paused Preview & social cover frame), fading out cleanly after 2.95 s.
+        return elapsed > 2.95 ? clamp((3.2 - elapsed) / 0.25) : 1.0
     }
 
     var body: some View {
@@ -57,7 +56,7 @@ struct HookBannerOverlay: View {
                     .shadow(color: .black.opacity(0.35), radius: 18 * s, y: 6 * s)
                     .frame(maxWidth: g.size.width * 0.82)
                     .opacity(alpha)
-                    .position(x: g.size.width / 2, y: g.size.width / 1080 * 380)
+                    .position(x: g.size.width / 2, y: g.size.height / 1920 * 380)
             }
         }
         .allowsHitTesting(false)

@@ -141,11 +141,15 @@ enum MulticamSync {
         }
         if endMaster - (cuts.last ?? origin) >= 0.1 { cuts.append(endMaster) }
 
-        // Assign each beat segment to an available angle, alternating cameras at every cut.
+        // Assign each beat segment to an available angle, preferring full-span coverage and alternating cameras.
         var lastAngleIdx = -1
         for (a, b) in zip(cuts, cuts.dropFirst()) where b - a >= 0.1 {
             let mid = (a + b) / 2
-            let available = angles.indices.filter { i in
+            let fullCoverage = angles.indices.filter { i in
+                let ang = angles[i]
+                return ang.offset <= a + 0.01 && b <= ang.offset + ang.duration + 0.01
+            }
+            let available = !fullCoverage.isEmpty ? fullCoverage : angles.indices.filter { i in
                 let ang = angles[i]
                 return ang.offset <= mid && mid < ang.offset + ang.duration
             }

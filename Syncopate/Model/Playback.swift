@@ -31,6 +31,7 @@ final class Playback {
     @ObservationIgnored private var mixedTrim: [Double] = []
     @ObservationIgnored private var looper: AVPlayerLooper?
     @ObservationIgnored private var hudTask: Task<Void, Never>?
+    @ObservationIgnored private var activeExportID: UUID?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
     /// What the preview compositor renders; read on AVFoundation's render queue, so toggles apply without a reload.
@@ -109,17 +110,9 @@ final class Playback {
             return CGSize(width: 1080, height: 1920)
         }()
         let video = try? await AVMutableVideoComposition.videoComposition(with: built) { request in
-            let e = request.sourceImage.extent
-            let scale = max(previewSize.width / max(e.width, 1), previewSize.height / max(e.height, 1))
             let (fx, clips, timing, reframe) = state.get()
             let t = request.compositionTime.seconds
-            let cx = reframe.isEmpty ? 0.5 : SmartReframe.centerX(at: t, keyframes: reframe)
-            let tx = SmartReframe.cropTranslationX(scaledWidth: e.width * scale, canvasWidth: previewSize.width, centerX: cx)
-            let cropped = request.sourceImage
-                .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-                .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-                .transformed(by: CGAffineTransform(translationX: tx, y: (previewSize.height - e.height * scale) / 2))
-                .cropped(to: CGRect(origin: .zero, size: previewSize))
+            let cropped = Self.reframeAndCrop(request.sourceImage, canvas: previewSize, time: t, reframe: reframe)
             request.finish(with: FX.render(cropped, t: t, clips: clips, legacyFX: fx, timing: timing), context: nil)
         }
         video?.renderSize = previewSize
@@ -274,27 +267,49 @@ final class Playback {
     /// Renders the loaded clip to ~/Movies/Syncopate Exports with the chosen export settings: center-crop fill like the preview,
     /// burned-in captions + optional opening hook, and the synced mix (always the master, whatever A/B is monitoring). Sources are only read.
     func export(_ settings: ExportSettings, hookOverride: String? = nil, nameSuffix: String? = nil) async throws -> URL {
-        guard exportProgress == nil else { throw ExportFailure.busy }
+        guard activeExportID == nil else { throw ExportFailure.busy }
+        let token = UUID()
+        activeExportID = token
+        exportProgress = 0
+        defer {
+            if activeExportID == token {
+                activeExportID = nil
+                exportProgress = nil
+            }
+        }
         return try await renderExport(settings, hookOverride: hookOverride, nameSuffix: nameSuffix) { [weak self] p in
-            Task { @MainActor in self?.exportProgress = p }
+            Task { @MainActor in
+                guard let self, self.activeExportID == token else { return }
+                self.exportProgress = p
+            }
         }
     }
 
     /// Exports multiple Trial Reel A/B hook variants in one pass (e.g. Hook A, Hook B, Hook C).
     func exportVariants(_ settings: ExportSettings, hooks: [String]) async throws -> [URL] {
-        guard exportProgress == nil else { throw ExportFailure.busy }
+        guard activeExportID == nil else { throw ExportFailure.busy }
         let clean = hooks.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard !clean.isEmpty else { return [try await export(settings)] }
+        let token = UUID()
+        activeExportID = token
         exportProgress = 0
-        defer { exportProgress = nil }
+        defer {
+            if activeExportID == token {
+                activeExportID = nil
+                exportProgress = nil
+            }
+        }
         let labels = ["Hook A", "Hook B", "Hook C", "Hook D"]
         var urls: [URL] = []
         let total = Double(clean.count)
         for (i, hook) in clean.enumerated() {
             let suffix = i < labels.count ? labels[i] : "Hook \(i + 1)"
-            let url = try await renderExport(settings, hookOverride: hook, nameSuffix: suffix, manageProgress: false) { [weak self] p in
+            let url = try await renderExport(settings, hookOverride: hook, nameSuffix: suffix) { [weak self] p in
                 let overall = (Double(i) + p) / total
-                Task { @MainActor in self?.exportProgress = overall }
+                Task { @MainActor in
+                    guard let self, self.activeExportID == token else { return }
+                    self.exportProgress = overall
+                }
             }
             urls.append(url)
         }
@@ -303,12 +318,19 @@ final class Playback {
 
     /// Batch-exports all ready/synced clips from the Drop Queue using their saved trims, sync offsets, captions, hooks, and FX.
     func exportBatch(_ settings: ExportSettings, clips: [Clip]) async throws -> [(Clip.ID, URL)] {
-        guard exportProgress == nil else { throw ExportFailure.busy }
+        guard activeExportID == nil else { throw ExportFailure.busy }
         let ready = clips.filter { $0.duration != nil && ($0.status == .ready || $0.status == .synced || $0.status == .exported) }
         guard !ready.isEmpty else { return [] }
+        let token = UUID()
+        activeExportID = token
         player.pause()
         exportProgress = 0
-        defer { exportProgress = nil }
+        defer {
+            if activeExportID == token {
+                activeExportID = nil
+                exportProgress = nil
+            }
+        }
         var exported: [(Clip.ID, URL)] = []
         let total = Double(ready.count)
         for (i, item) in ready.enumerated() {
@@ -317,7 +339,10 @@ final class Playback {
             let url = try await renderClip(item, composition: comp, tracks: trks, settings: settings,
                                            hookOverride: nil, nameSuffix: nil) { [weak self] p in
                 let overall = (Double(i) + p) / total
-                Task { @MainActor in self?.exportProgress = overall }
+                Task { @MainActor in
+                    guard let self, self.activeExportID == token else { return }
+                    self.exportProgress = overall
+                }
             }
             exported.append((item.id, url))
         }
@@ -325,15 +350,25 @@ final class Playback {
     }
 
     private func renderExport(_ settings: ExportSettings, hookOverride: String?, nameSuffix: String?,
-                              manageProgress: Bool = true,
                               onProgress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard let clip, let built = composition, compositionKey == requestedKey else { throw ExportFailure.loading }
         guard !clip.isLinked || tracks.master != nil else { throw ExportFailure.missingMusic }
         player.pause()
-        if manageProgress { exportProgress = 0 }
-        defer { if manageProgress { exportProgress = nil } }
         return try await renderClip(clip, composition: built, tracks: tracks, settings: settings,
                                     hookOverride: hookOverride, nameSuffix: nameSuffix, onProgress: onProgress)
+    }
+
+    nonisolated private static func reframeAndCrop(_ image: CIImage, canvas size: CGSize, time t: Double,
+                                                   reframe: [ReframeKeyframe]) -> CIImage {
+        let e = image.extent
+        let s = max(size.width / max(e.width, 1), size.height / max(e.height, 1))
+        let cx = reframe.isEmpty ? 0.5 : SmartReframe.centerX(at: t, keyframes: reframe)
+        let tx = SmartReframe.cropTranslationX(scaledWidth: e.width * s, canvasWidth: size.width, centerX: cx)
+        return image
+            .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            .transformed(by: CGAffineTransform(scaleX: s, y: s))
+            .transformed(by: CGAffineTransform(translationX: tx, y: (size.height - e.height * s) / 2))
+            .cropped(to: CGRect(origin: .zero, size: size))
     }
 
     private func renderClip(_ clip: Clip, composition built: AVComposition,
@@ -356,16 +391,8 @@ final class Playback {
         let timing = Self.fxTiming(clip)
         let reframe = edit.smartReframe ? edit.reframeKeyframes : []
         let video = try await AVMutableVideoComposition.videoComposition(with: composition) { request in
-            let e = request.sourceImage.extent
-            let s = max(size.width / max(e.width, 1), size.height / max(e.height, 1))
             let t = request.compositionTime.seconds
-            let cx = reframe.isEmpty ? 0.5 : SmartReframe.centerX(at: t, keyframes: reframe)
-            let tx = SmartReframe.cropTranslationX(scaledWidth: e.width * s, canvasWidth: size.width, centerX: cx)
-            let cropped = request.sourceImage
-                .transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
-                .transformed(by: CGAffineTransform(scaleX: s, y: s))
-                .transformed(by: CGAffineTransform(translationX: tx, y: (size.height - e.height * s) / 2))
-                .cropped(to: CGRect(origin: .zero, size: size))
+            let cropped = Self.reframeAndCrop(request.sourceImage, canvas: size, time: t, reframe: reframe)
             let fill = FX.render(cropped, t: t, clips: edit.fxClips, legacyFX: edit.fx, timing: timing)
             request.finish(with: fill, context: nil)
         }

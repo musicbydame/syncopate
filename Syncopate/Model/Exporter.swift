@@ -243,27 +243,26 @@ enum Exporter {
                         }
                     } else {
                         group.addTask {
-                            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-                                let gate = Once()
-                                let prog = ProgressThrottle()
-                                input.requestMediaDataWhenReady(on: DispatchQueue(label: "syncopate.export.\(i)")) {
-                                    while !gate.done, input.isReadyForMoreMediaData {
-                                        guard !job.cancelled, let buf = out.copyNextSampleBuffer() else {
-                                            if gate.finish() { input.markAsFinished(); c.resume() }
-                                            return
-                                        }
-                                        if i == 0, input.mediaType == .video, timeRange.duration.seconds > 0 {
-                                            let p = min(1, max(0, (buf.presentationTimeStamp - timeRange.start).seconds / timeRange.duration.seconds))
-                                            if prog.shouldReport(p) { progress(p) }
-                                        }
-                                        if !input.append(buf) {
-                                            job.cancel()
-                                            if gate.finish() { input.markAsFinished(); c.resume() }
-                                            return
-                                        }
+                            var lastReported = -1.0
+                            while !job.cancelled {
+                                while !job.cancelled && !input.isReadyForMoreMediaData {
+                                    try? await Task.sleep(for: .milliseconds(2))
+                                }
+                                if job.cancelled { break }
+                                guard let buf = out.copyNextSampleBuffer() else { break }
+                                if i == 0, input.mediaType == .video, timeRange.duration.seconds > 0 {
+                                    let p = min(1, max(0, (buf.presentationTimeStamp - timeRange.start).seconds / timeRange.duration.seconds))
+                                    if p - lastReported >= 0.005 || p >= 0.999 {
+                                        lastReported = p
+                                        progress(p)
                                     }
                                 }
+                                if !input.append(buf) {
+                                    job.cancel()
+                                    break
+                                }
                             }
+                            input.markAsFinished()
                         }
                     }
                 }
@@ -293,28 +292,5 @@ enum Exporter {
         private var stopped = false
         var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
         func cancel() { lock.lock(); stopped = true; lock.unlock() }
-    }
-
-    private final class ProgressThrottle: @unchecked Sendable {
-        private let lock = NSLock()
-        private var last = -1.0
-        func shouldReport(_ p: Double) -> Bool {
-            lock.lock(); defer { lock.unlock() }
-            guard p - last >= 0.005 || p >= 0.999 else { return false }
-            last = p
-            return true
-        }
-    }
-
-    private final class Once: @unchecked Sendable {
-        private let lock = NSLock()
-        private var fired = false
-        var done: Bool { lock.lock(); defer { lock.unlock() }; return fired }
-        func finish() -> Bool {
-            lock.lock(); defer { lock.unlock() }
-            if fired { return false }
-            fired = true
-            return true
-        }
     }
 }

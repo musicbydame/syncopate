@@ -138,11 +138,15 @@ struct AudioSyncEngineTests {
     }
 
     @Test func chunkedCoarseLagFindsOffsetInLongMaster() {
-        // >131s at 8 kHz triggers the chunked overlap-add path used for long DJ sets.
+        // >131s at 8 kHz triggers chunked overlap-add; place the match inside the shorter tail chunk with non-zero earlier audio.
         let totalSamples = (1 << 20) + 120_000
         var master = [Float](repeating: 0, count: totalSamples)
+        let filler = SyntheticAudio(seed: 11).render(rate: 8000, start: 0, seconds: 20)
+        for offset in stride(from: 0, to: totalSamples - filler.count, by: filler.count) {
+            master.replaceSubrange(offset..<(offset + filler.count), with: filler)
+        }
         let snippet = SyntheticAudio(seed: 42).render(rate: 8000, start: 0, seconds: 6)
-        let targetLag = 900_000
+        let targetLag = totalSamples - snippet.count - 4000  // inside the short tail chunk
         master.replaceSubrange(targetLag..<(targetLag + snippet.count), with: snippet)
         let lag = AudioSyncEngine.coarseLag(master: master, scratch: snippet)
         #expect(abs(lag - targetLag) <= 2)

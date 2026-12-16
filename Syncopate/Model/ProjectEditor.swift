@@ -46,6 +46,7 @@ final class ProjectEditor {
     @ObservationIgnored private var lastKey: String?
     @ObservationIgnored private var buildTask: Task<Void, Never>?
     @ObservationIgnored private var captionJob: Task<Void, Never>?
+    @ObservationIgnored private var activeExportID: UUID?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
 
@@ -212,13 +213,11 @@ final class ProjectEditor {
         }
     }
 
-    /// Loads a synced multicam beat-cut project and stores its angles for live 1–4 switching.
+    /// Loads a synced multicam beat-cut project as a fresh untitled project (never overwriting an open project file).
     func loadMulticam(_ built: (project: Project, timelineOrigin: Double), angles: [MulticamAngle]) {
+        load(built.project, at: nil)
         multicamAngles = angles
         multicamOrigin = built.timelineOrigin
-        change { $0 = built.project }
-        clearSelection()
-        seek(0)
     }
 
     /// Live multicam angle switch (keys 1–4): splits V1 at the playhead and swaps the outgoing segment to `angleIndex`.
@@ -229,23 +228,30 @@ final class ProjectEditor {
         let masterT = multicamOrigin + t
         guard masterT >= angle.offset, masterT < angle.offset + angle.duration - 0.1 else { return }
         change { p in
-            if let hit = p.clips.first(where: { $0.track == 0 && $0.hasVideo && $0.start <= t && t < $0.end }) {
-                let targetID: TrackClip.ID
-                if t > hit.start + 0.1, t < hit.end - 0.1, let rightID = p.split(hit.id, at: t) {
-                    targetID = rightID
-                } else {
-                    targetID = hit.id
-                }
-                if let i = p.clips.firstIndex(where: { $0.id == targetID }) {
-                    let segMasterStart = multicamOrigin + p.clips[i].start
-                    let maxLen = max(0.1, (angle.offset + angle.duration) - segMasterStart)
-                    p.clips[i].path = angle.url.path
-                    p.clips[i].sourceIn = max(0, segMasterStart - angle.offset)
-                    p.clips[i].sourceDuration = angle.duration
-                    p.clips[i].aspect = angle.aspect
-                    p.clips[i].length = min(p.clips[i].length, maxLen)
-                    p.clips[i].labelColor = MulticamSync.angleColors[angleIndex % MulticamSync.angleColors.count]
-                }
+            guard let hit = p.clips.first(where: { $0.track == 0 && $0.hasVideo && $0.start <= t && t < $0.end }) else { return }
+            // Never retroactively overwrite a preceding clip when playhead is right at its trailing edge.
+            guard t < hit.end - 0.1 else { return }
+            let willSplit = t > hit.start + 0.1
+            let targetStart = willSplit ? t : hit.start
+            let segMasterStart = multicamOrigin + targetStart
+            guard segMasterStart >= angle.offset - 0.01,
+                  (angle.offset + angle.duration) - segMasterStart >= 0.1 else { return }
+
+            let targetID: TrackClip.ID
+            if willSplit, let rightID = p.split(hit.id, at: t) {
+                targetID = rightID
+            } else {
+                targetID = hit.id
+            }
+            if let i = p.clips.firstIndex(where: { $0.id == targetID }) {
+                let actualMasterStart = multicamOrigin + p.clips[i].start
+                let maxLen = max(0.1, (angle.offset + angle.duration) - actualMasterStart)
+                p.clips[i].path = angle.url.path
+                p.clips[i].sourceIn = max(0, actualMasterStart - angle.offset)
+                p.clips[i].sourceDuration = angle.duration
+                p.clips[i].aspect = angle.aspect
+                p.clips[i].length = min(p.clips[i].length, maxLen)
+                p.clips[i].labelColor = MulticamSync.angleColors[angleIndex % MulticamSync.angleColors.count]
             }
         }
     }
@@ -877,6 +883,8 @@ final class ProjectEditor {
         captionError = nil
         saveError = nil
         captionInput = .mix
+        multicamAngles = []
+        multicamOrigin = 0
         player.pause()
         project = p
         self.url = url
@@ -920,6 +928,7 @@ final class ProjectEditor {
         guard panel.runModal() == .OK, let dest = panel.url, dest != url else { return }
         do {
             try JSONEncoder().encode(project).write(to: dest, options: .atomic)
+            saveError = nil
         } catch {
             NSAlert(error: error).runModal()
             return
@@ -1153,12 +1162,19 @@ final class ProjectEditor {
 
     /// Renders the timeline (or a selected sub-range) to ~/Movies/Syncopate Exports.
     func export(_ settings: ExportSettings, range: CMTimeRange? = nil, namePrefix: String = "Edit") async throws -> URL {
-        guard exportProgress == nil else {
+        guard activeExportID == nil else {
             throw NSError(domain: "Syncopate", code: 1, userInfo: [NSLocalizedDescriptionKey: "An export is already running."])
         }
+        let token = UUID()
+        activeExportID = token
         player.pause()
         exportProgress = 0
-        defer { exportProgress = nil }
+        defer {
+            if activeExportID == token {
+                activeExportID = nil
+                exportProgress = nil
+            }
+        }
         let folder = URL(fileURLWithPath: Prefs.home + "/Movies/Syncopate Exports", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let stamp = Date().formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)",
@@ -1178,7 +1194,12 @@ final class ProjectEditor {
         let inputs = Exporter.Inputs(asset: b.composition, video: b.video, audio: b.audio)
         try await Exporter.render(inputs,
                                   timeRange: timeRange,
-                                  settings: settings, to: out, overlay: overlay) { [weak self] p in Task { @MainActor in self?.exportProgress = p } }
+                                  settings: effSettings, to: out, overlay: overlay) { [weak self] p in
+            Task { @MainActor in
+                guard let self, self.activeExportID == token else { return }
+                self.exportProgress = p
+            }
+        }
         return out
     }
 }
