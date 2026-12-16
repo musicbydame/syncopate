@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Left zone: the Drop Queue as a 2-column media grid with status labels.
 struct QueueRail: View {
@@ -8,11 +10,18 @@ struct QueueRail: View {
     @AppStorage(Prefs.watchFolder) private var watchFolder = Prefs.defaultWatchFolder
     var openInEditor: (Clip) -> Void = { _ in }
     @State private var showMulticam = false
+    @State private var showAudioReel = false
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PanelHead("Drop Queue") {
+                Button { showAudioReel = true } label: {
+                    Image(systemName: "music.note.tv").font(.system(size: 13, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.muted)
+                .iconLabel("Create Audio-Only Promo Reel")
                 Button { showMulticam = true } label: {
                     Image(systemName: "video.badge.plus").font(.system(size: 13, weight: .medium))
                 }
@@ -39,6 +48,11 @@ struct QueueRail: View {
                 MulticamSyncSheet { built, angles in
                     editor.loadMulticam(built, angles: angles)
                     withAnimation(Theme.Motion.short) { router.mode = .editor }
+                }
+            }
+            .sheet(isPresented: $showAudioReel) {
+                AudioReelSheet(destinationFolder: queue.folder ?? URL(fileURLWithPath: watchFolder, isDirectory: true)) { createdURL in
+                    queue.selection = createdURL
                 }
             }
             Divider().overlay(Theme.line)
@@ -107,6 +121,7 @@ struct QueueRail: View {
                 }
             }
             EditorButton(title: "Add Video…", systemImage: "plus") { queue.pickFiles() }
+            EditorButton(title: "Audio-Only Reel…", systemImage: "music.note.tv") { showAudioReel = true }
         }
         .padding(16)
     }
@@ -321,6 +336,191 @@ private struct MulticamSyncSheet: View {
                 )
                 running = false
                 onComplete(built, res.angles)
+                dismiss()
+            } catch {
+                running = false
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// Sheet to generate a 9:16 promo reel MP4 from an audio track + optional cover art with beat-reactive visualizer.
+private struct AudioReelSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var destinationFolder: URL
+    var onCreated: (URL) -> Void
+
+    @State private var audioURL: URL?
+    @State private var coverURL: URL?
+    @State private var title = ""
+    @State private var artist = ""
+    @State private var startTime = 0.0
+    @State private var duration = 15.0
+    @State private var detectedBPM: Double?
+    @State private var scanning = false
+    @State private var running = false
+    @State private var progress = 0.0
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            PanelHead("Audio-Only Promo Reel") {
+                if let bpm = detectedBPM {
+                    GlassChip("\(Int(bpm.rounded())) BPM", tone: .mint)
+                }
+            }
+            Divider().overlay(Theme.line)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("1. Audio track").font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+                HStack(spacing: 10) {
+                    Text(audioURL?.lastPathComponent ?? "No audio file chosen")
+                        .font(Theme.Fonts.mono(12.5))
+                        .foregroundStyle(audioURL == nil ? Theme.muted : Theme.slate)
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    EditorButton(title: audioURL == nil ? "Choose audio…" : "Change…") { pickAudio() }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface2))
+                .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.line))
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("2. Cover art (optional)").font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+                HStack(spacing: 10) {
+                    Text(coverURL?.lastPathComponent ?? "Default studio vinyl backdrop")
+                        .font(Theme.Fonts.mono(12.5))
+                        .foregroundStyle(coverURL == nil ? Theme.muted : Theme.slate)
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    if coverURL != nil {
+                        EditorButton(title: "Clear") { coverURL = nil }
+                    }
+                    EditorButton(title: coverURL == nil ? "Choose art…" : "Change…") { pickCover() }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 2).fill(Theme.surface2))
+                .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.line))
+            }
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Track title").font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.muted)
+                    TextField("Track title", text: $title).editorInput().font(Theme.Fonts.body(12.5))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Artist").font(Theme.Fonts.body(11.5)).foregroundStyle(Theme.muted)
+                    TextField("Artist", text: $artist).editorInput().font(Theme.Fonts.body(12.5))
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("3. Reel excerpt").font(Theme.Fonts.medium(13)).foregroundStyle(Theme.slate)
+                    Spacer()
+                    EditorButton(title: scanning ? "Finding…" : "Find Best Cut", systemImage: "sparkles",
+                                 disabled: audioURL == nil || scanning || running) {
+                        findBestCut()
+                    }
+                }
+                HStack(spacing: 10) {
+                    Text("Start \(Timecode.short(startTime))")
+                        .font(Theme.Fonts.mono(12)).foregroundStyle(Theme.slate)
+                    Stepper("", value: $startTime, in: 0...600, step: 1).labelsHidden()
+                    Spacer()
+                    EditorSegments(options: [(10.0, "10 s"), (15.0, "15 s"), (20.0, "20 s"), (30.0, "30 s")], selection: $duration)
+                }
+            }
+
+            if let error {
+                Text(error).font(Theme.Fonts.body(12)).foregroundStyle(Theme.red)
+            }
+
+            if running {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProgressView(value: progress).tint(Theme.accent)
+                    Text("Rendering 9:16 visualizer reel… \(Int((progress * 100).rounded()))%")
+                        .font(Theme.Fonts.mono(11.5)).foregroundStyle(Theme.muted)
+                }
+            }
+
+            HStack {
+                Spacer()
+                EditorButton(title: "Cancel", disabled: running) { dismiss() }
+                EditorButton(title: running ? "Rendering…" : "Generate Reel", systemImage: "wand.and.stars",
+                             active: true, disabled: audioURL == nil || running) {
+                    generateReel()
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .background(Theme.surface)
+    }
+
+    private func pickAudio() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio]
+        panel.directoryURL = URL(fileURLWithPath: UserDefaults.standard.string(forKey: Prefs.mastersFolder) ?? Prefs.defaultMastersFolder)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        audioURL = url
+        if title.isEmpty { title = url.deletingPathExtension().lastPathComponent }
+        detectedBPM = nil
+        error = nil
+    }
+
+    private func pickCover() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        coverURL = url
+    }
+
+    private func findBestCut() {
+        guard let audioURL else { return }
+        scanning = true
+        error = nil
+        let targetDur = duration
+        Task {
+            do {
+                let res = try await AudioReelGenerator.suggestBestWindow(audioURL: audioURL, desiredDuration: targetDur)
+                startTime = res.start.rounded()
+                duration = [10.0, 15.0, 20.0, 30.0].min(by: { abs($0 - res.duration) < abs($1 - res.duration) }) ?? res.duration
+                detectedBPM = res.bpm
+                scanning = false
+            } catch {
+                scanning = false
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func generateReel() {
+        guard let audioURL else { return }
+        running = true
+        progress = 0
+        error = nil
+        let base = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "\(audioURL.deletingPathExtension().lastPathComponent) promo"
+            : "\(title.trimmingCharacters(in: .whitespacesAndNewlines)) promo"
+        let outURL = Exporter.freeURL(in: destinationFolder, base: base, ext: "mp4")
+        let opts = AudioReelOptions(
+            audioURL: audioURL,
+            coverURL: coverURL,
+            title: title,
+            artist: artist,
+            startTime: startTime,
+            duration: duration
+        )
+        Task {
+            do {
+                let rendered = try await AudioReelGenerator.generate(opts, to: outURL) { p in
+                    Task { @MainActor in progress = p }
+                }
+                running = false
+                onCreated(rendered)
                 dismiss()
             } catch {
                 running = false
