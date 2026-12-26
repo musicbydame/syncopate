@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Syncopate</title>
+    <link>https://raw.githubusercontent.com/musicbydame/syncopate/main/appcast.xml</link>
+    <description>Syncopate updates</description>
+    <language>en</language>
+    <item>
+      <title>Version 3.8</title>
+      <pubDate>Sat, 26 Dec 2026 03:31:33 -0000</pubDate>
+      <sparkle:version>16</sparkle:version>
+      <sparkle:shortVersionString>3.8</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v3.8/Syncopate-v3.8-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="pTzQuHlF1R5MqKwNUWpPCkMMJKdDra6h3+dUsN3z7oGx/eXuinERLo4zBFehfU8bNH7ruaHoGSqew0sY33E3BQ==" length="5704795"/>
+    </item>
+    <item>
+      <title>Version 3.7</title>
+      <pubDate>Thu, 24 Dec 2026 21:41:31 -0000</pubDate>
+      <sparkle:version>15</sparkle:version>
+      <sparkle:shortVersionString>3.7</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v3.7/Syncopate-v3.7-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="LEgOXnD6TXLWGXl2MNgk1IHc6DO0Np9ZFM4htAIKSUUFRkf1mzJL4IBVUpWwilF0Sy9FfW6zmNj4/aU67wK7Cw==" length="3651531"/>
+    </item>
+    <item>
+      <title>Version 3.6</title>
+      <pubDate>Thu, 24 Dec 2026 04:05:09 -0000</pubDate>
+      <sparkle:version>14</sparkle:version>
+      <sparkle:shortVersionString>3.6</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v3.6/Syncopate-v3.6-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="FH2DmL1cDH8TIWmO1qqtQb2rfBPScBXzIYgkResDjANPwhbbfMWPw0d+L5d5ZfVvnYFvLQLEg1Wm6gzXcZ+JDg==" length="3700034"/>
+    </item>
+    <item>
+      <title>Version 3.5</title>
+      <pubDate>Thu, 24 Dec 2026 03:15:30 -0000</pubDate>
+      <sparkle:version>13</sparkle:version>
+      <sparkle:shortVersionString>3.5</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v3.5/Syncopate-v3.5-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="NzMecQn5lrQlTu3bPtIlttSk0zcYxHS8oTvw1WY+65uZnfH7+ZnagQbHGfGQQkfoF0cA82o7TC59UTubVwQ5Bw==" length="3646148"/>
+    </item>
+    <item>
+      <title>Version 3.4</title>
+      <pubDate>Tue, 22 Dec 2026 06:15:56 +0000</pubDate>
+      <sparkle:version>12</sparkle:version>
+      <sparkle:shortVersionString>3.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v3.4/Syncopate-v3.4-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="eEK3pJTBKqfK86knECZvd8V6finaokhPJvJyNeqVLtxxpl5iOg8fa+0kQysg27bKT0I6Y8882LEiJsbNKFWrBg==" length="3685375"/>
+    </item>
+    <item>
+      <title>Version 3.3</title>
+      <pubDate>Mon, 21 Dec 2026 21:41:58 +0000</pubDate>
+      <sparkle:version>11</sparkle:version>
+      <sparkle:shortVersionString>3.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v3.3/Syncopate-v3.3-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="fxcIA0SD8sfeD3+z1zdbYdXdE9FDSDuwMqXz39TmvWjYDF70Twxw/46cCOjXOs8NinS9czFVmIgsBYd+UqixAA==" length="2714487"/>
+    </item>
+    <item>
+      <title>Version 3.2</title>
+      <pubDate>Wed, 16 Dec 2026 20:18:33 +0000</pubDate>
+      <sparkle:version>10</sparkle:version>
+      <sparkle:shortVersionString>3.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v3.2/Syncopate-v3.2-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="9RO+obLFE8KAOvLIeCJlBxF4k29bWXOSgbDsMI0rpkA8j9+m5VMHeY8ZL4hcYze4HWmGgGQP2+jliCSDecrjAg==" length="2708179"/>
+    </item>
+    <item>
+      <title>Version 3.1</title>
+      <pubDate>Wed, 16 Dec 2026 05:49:00 +0000</pubDate>
+      <sparkle:version>9</sparkle:version>
+      <sparkle:shortVersionString>3.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v3.1/Syncopate-v3.1-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="lq/WUKdLEi8iDodXpmcZcu6+cOCcF6oBDvp5tfY+DxCicrOeDXCdC7887UruC6lVlEHUBmnEGgYP3BPW6GdrAg==" length="2333753"/>
+    </item>
+    <item>
+      <title>Version 3.0</title>
+      <pubDate>Sun, 13 Dec 2026 05:39:58 +0000</pubDate>
+      <sparkle:version>8</sparkle:version>
+      <sparkle:shortVersionString>3.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v3.0/Syncopate-v3.0-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="odHAZ9bXnqZmBOmjcTDaUZw4tdrU0ehxx1edcYGXggHdU04CQl9F7OcqeazNSTHPjitn2JeKRNUJVUir09gUBg==" length="2255130"/>
+    </item>
+    <item>
+      <title>Version 2.5</title>
+      <pubDate>Sun, 13 Dec 2026 05:18:01 +0000</pubDate>
+      <sparkle:version>7</sparkle:version>
+      <sparkle:shortVersionString>2.5</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v2.5/Syncopate-v2.5-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="RfxV7GOP1L5D0Cxmr9wxaQUNMSxzJVhNGqv8ZCLdUuYhULQVbb7oMWrpLkzERATAnrwy8iRWl5WXr7vLD/n0Dw==" length="2283359"/>
+    </item>
+    <item>
+      <title>Version 2.4</title>
+      <pubDate>Wed, 09 Dec 2026 17:08:00 +0000</pubDate>
+      <sparkle:version>6</sparkle:version>
+      <sparkle:shortVersionString>2.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v2.4/Syncopate-v2.4-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="PkWL4ZjiMCdE2NGjpuBe1t9QznZR28wj5eNVdAZSSar+RYOa9K2VPKkuA1KrvWtYlb2eQNOUDQlqn9eltRcvCQ==" length="2800939"/>
+    </item>
+    <item>
+      <title>Version 2.3</title>
+      <pubDate>Wed, 09 Dec 2026 07:00:00 +0000</pubDate>
+      <sparkle:version>5</sparkle:version>
+      <sparkle:shortVersionString>2.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v2.3/Syncopate-v2.3-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="Ct8iYS+X6sZiupCc5BtZjiyyqTxlUMZ3I3Hvg9DKEKKRePvXmf+WIF0cUrxO94V7GxJnkHPiXDINNVRNhNnZDg==" length="2781275"/>
+    </item>
+    <item>
+      <title>Version 2.2</title>
+      <pubDate>Wed, 09 Dec 2026 06:55:00 +0000</pubDate>
+      <sparkle:version>4</sparkle:version>
+      <sparkle:shortVersionString>2.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/musicbydame/syncopate/releases/download/v2.2/Syncopate-v2.2-macOS-arm64-unsigned.zip"
+                 type="application/octet-stream" sparkle:edSignature="aVKjCscvTlByg1YDLeFWprBCzlMZ7mk3iEuqiOUv560XzszJOoVdtTRn4/aFbX98ATvGaDkw68t8Ryw4CKoPAA==" length="2891484"/>
+    </item>
+  </channel>
+</rss>
